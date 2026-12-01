@@ -1,0 +1,390 @@
+// Build a printable die mesh: body + engraved/embossed labels.
+// All solid modelling goes through manifold-3d, whose booleans are
+// guaranteed to produce watertight, manifold output.
+
+import { buildDie, defaultLabels, d4VertexLabels, v3 } from './dice.js';
+import { buildLabel, buildGraphicLabel, rotateLabel, needsOrientationMark } from './text.js';
+import { draftedSolid } from './draft.js';
+import {
+  analyzeLabel, placeLabel, directionVector, nearestCorner, polygonCentroid, sub,
+} from './layout.js';
+
+export const DEFAULT_LAYOUT = {
+  mode: 'box',           // 'center' | 'box' | 'justify'
+  margin: 0.8,           // mm from flat-face edge
+  sizeMode: 'fit',       // 'fixed' | 'fit'
+  size: 6,               // character (cap) height in mm when fixed
+  fill: 1,               // fraction of max size when fitting
+  uniform: true,         // same size on every face
+  direction: 'top',      // justify direction (compass name or degrees)
+  snapCorner: false,     // justify toward the nearest face corner
+  orient: 'upright',     // 'upright' | 'toward' (rotate to face justify dir)
+  rotation: 0,           // extra rotation, degrees
+  offsetX: 0, offsetY: 0, // mm nudge (center mode)
+  centerOn: 'ink',       // 'ink' | 'cap'
+};
+
+export const DEFAULT_SETTINGS = {
+  type: 'd20',
+  size: 20,
+  edges: 'rounded',      // 'rounded' | 'sharp'
+  rounding: 0.8,         // mm edge fillet radius (when rounded)
+  d10Height: 1.809,
+  style: 'engrave',      // 'engrave' | 'emboss'
+  depth: 0.6,            // mm
+  draftAngle: 0,         // degrees; tapers engraving/emboss walls
+  strokeAdjust: 0,       // mm outline offset (+ bolder, - thinner)
+  tracking: 0.04,        // extra glyph spacing in cap heights
+  kerning: true,
+  orientationMark: 'underline', // 'none' | 'underline' | 'dot'
+  d4Style: 'vertex',     // 'vertex' | 'face'
+  curveTolerance: 0.005, // mm chord error for glyph curves
+  sphereDetail: 8,       // edge-rounding subdivisions per face-pair arc
+  labels: null,          // per-face text overrides (array) or null for default
+  layout: { ...DEFAULT_LAYOUT },
+  faceOverrides: {},     // { [faceIndex]: partial layout + {text, mark, graphic} }
+  graphics: {},          // { [id]: { name, contours (normalized), aspect } }
+};
+
+/** Edge radius actually used. */
+export function effectiveRounding(settings) {
+  return settings.edges === 'sharp' ? 0 : Math.max(0, settings.rounding || 0);
+}
+
+/** Mat4 (column-major) taking face-frame coordinates to die coordinates. */
+function faceMatrix(f) {
+  const { u, v, normal: n, origin: o } = f;
+  return [u[0], u[1], u[2], 0, v[0], v[1], v[2], 0, n[0], n[1], n[2], 0, o[0], o[1], o[2], 1];
+}
+
+/**
+ * Rounded body: hull of spheres (radius r) at the shrunken vertices. Sphere
+ * sample directions are built from the face normals around each vertex, so
+ * face flats land exactly on the original planes and edge arcs are true
+ * cylinders, instead of the lumpy facets of a generic UV sphere.
+ */
+function roundedBodyPoints(die, r, detail) {
+  const k = (die.inradius - r) / die.inradius;
+  const pts = [];
+  die.verts.forEach((vert, vi) => {
+    const around = die.faces.filter((f) => f.vertIdx.includes(vi));
+    // Order adjacent face normals around the vertex direction.
+    const axis = v3.norm(vert);
+    const t = Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const e1 = v3.norm(v3.cross(t, axis)), e2 = v3.cross(axis, e1);
+    const ns = around.map((f) => f.normal)
+      .sort((a, b) => Math.atan2(v3.dot(a, e2), v3.dot(a, e1)) - Math.atan2(v3.dot(b, e2), v3.dot(b, e1)));
+    const c = v3.norm(ns.reduce(v3.add, [0, 0, 0]));
+    const center = v3.mul(vert, k);
+    const N = detail;
+    for (let i = 0; i < ns.length; i++) {
+      const a = ns[i], b = ns[(i + 1) % ns.length];
+      // Barycentric grid on spherical triangle (c, a, b).
+      for (let p = 0; p <= N; p++) for (let q = 0; q <= N - p; q++) {
+        const w = N - p - q;
+        const d = v3.norm(v3.add(v3.add(v3.mul(a, p), v3.mul(b, q)), v3.mul(c, w)));
+        pts.push(v3.add(center, v3.mul(d, r)));
+      }
+    }
+  });
+  return pts;
+}
+
+/**
+ * Coplanar faces between hull pieces can leave zero-volume flaps after a
+ * boolean. They're valid manifolds but useless (and they'd confuse slicers),
+ * so drop any component without real volume.
+ */
+function dropSlivers(Manifold, m, keep) {
+  const parts = m.decompose();
+  if (parts.length <= 1) { parts.forEach((p) => p.delete()); return m; }
+  const good = parts.filter((p) => Math.abs(p.volume()) > 1e-4);
+  parts.filter((p) => !good.includes(p)).forEach((p) => p.delete());
+  good.forEach(keep);
+  return good.length === 1 ? good[0] : keep(Manifold.compose(good));
+}
+
+/**
+ * Map per-triangle label flags from one mesh to a simplified version of it.
+ * Simplification only removes vertices (survivors keep exact positions), so
+ * identical triangles match by position; for the few reshaped ones, use the
+ * flags of their vertices.
+ */
+function transferLabels(src, srcFlags, dst) {
+  const key = (m, i) => `${m.vertProperties[i * 3]},${m.vertProperties[i * 3 + 1]},${m.vertProperties[i * 3 + 2]}`;
+  const triKey = (m, t) => [key(m, m.triVerts[t]), key(m, m.triVerts[t + 1]), key(m, m.triVerts[t + 2])].sort().join('|');
+  const byTri = new Map();
+  const vert = new Map(); // position -> bit 1: touches label tri, bit 2: touches body tri
+  for (let t = 0; t < src.triVerts.length; t += 3) {
+    const f = srcFlags[t / 3];
+    byTri.set(triKey(src, t), f);
+    for (let k = 0; k < 3; k++) {
+      const pk = key(src, src.triVerts[t + k]);
+      vert.set(pk, (vert.get(pk) || 0) | (f ? 1 : 2));
+    }
+  }
+  const out = new Uint8Array(dst.triVerts.length / 3);
+  for (let t = 0; t < dst.triVerts.length; t += 3) {
+    const hit = byTri.get(triKey(dst, t));
+    if (hit !== undefined) { out[t / 3] = hit; continue; }
+    let pureLabel = 0, pureBody = 0;
+    for (let k = 0; k < 3; k++) {
+      const v = vert.get(key(dst, dst.triVerts[t + k])) || 0;
+      if (v === 1) pureLabel++;
+      if (v === 2) pureBody++;
+    }
+    out[t / 3] = pureLabel > pureBody ? 1 : 0;
+  }
+  return out;
+}
+
+/** Resolve the effective layout for a face. */
+function layoutFor(settings, faceIdx) {
+  return { ...DEFAULT_LAYOUT, ...settings.layout, ...(settings.faceOverrides[faceIdx] || {}) };
+}
+
+/**
+ * Build all label placements (pure JS: no WASM needed). Exposed separately so
+ * the UI can preview layout boxes instantly.
+ */
+export function planLabels(settings, font) {
+  const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings) });
+  const graphics = settings.graphics || {};
+  const graphicFor = (fi) => {
+    const id = settings.faceOverrides[fi]?.graphic;
+    return id && graphics[id]?.contours?.length ? graphics[id] : null;
+  };
+  const texts = settings.labels && settings.labels.length === die.faces.length
+    ? settings.labels
+    : defaultLabels(die);
+  const warnings = [];
+  if (die.roundingClamped) {
+    warnings.push(`Edge radius limited to ${die.rounding.toFixed(2)} mm: larger radii would leave almost no flat face.`);
+  }
+  const items = []; // one per label instance
+
+  const allTexts = die.faces.map((_, i) => settings.faceOverrides[i]?.text ?? texts[i]);
+  const vertexStyle = settings.type === 'd4' && settings.d4Style === 'vertex';
+  const d4v = vertexStyle ? d4VertexLabels(die) : null;
+
+  die.faces.forEach((face, fi) => {
+    const L = layoutFor(settings, fi);
+    const flat = face.flat;
+    const centroid = polygonCentroid(flat);
+    const instances = [];
+    const gfx = graphicFor(fi);
+    if (gfx) {
+      let direction = directionVector(L.direction);
+      if (L.mode === 'justify' && L.snapCorner) {
+        const ci = nearestCorner(flat, direction);
+        const d = sub(flat[ci], centroid);
+        const l = Math.hypot(d[0], d[1]);
+        direction = [d[0] / l, d[1] / l];
+      }
+      instances.push({ text: gfx.name || 'image', graphic: gfx, cornerIdx: null, direction, L });
+    } else if (vertexStyle) {
+      d4v[fi].forEach((txt, ci) => {
+        const ov = settings.faceOverrides[fi]?.cornerTexts?.[ci];
+        const dir = sub(flat[ci], centroid);
+        const l = Math.hypot(dir[0], dir[1]);
+        instances.push({
+          text: ov ?? txt, cornerIdx: ci, direction: [dir[0] / l, dir[1] / l],
+          // Vertex-style d4 numbers always point at their corner.
+          L: { ...L, mode: 'justify', orient: 'toward' },
+        });
+      });
+    } else {
+      const text = allTexts[fi];
+      if (text == null || text === '') return;
+      let direction = directionVector(L.direction);
+      if (L.mode === 'justify' && L.snapCorner) {
+        const ci = nearestCorner(flat, direction);
+        const d = sub(flat[ci], centroid);
+        const l = Math.hypot(d[0], d[1]);
+        direction = [d[0] / l, d[1] / l];
+      }
+      // A lone label may use the whole face; only shared faces get cells.
+      instances.push({ text, cornerIdx: null, direction, L });
+    }
+
+    for (const inst of instances) {
+      const { L: Li } = inst;
+      const mark = inst.graphic ? 'none' : (settings.faceOverrides[fi]?.mark
+        ?? (needsOrientationMark(inst.text, vertexStyle ? [] : allTexts) ? settings.orientationMark : 'none'));
+      const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.003 };
+      const base = inst.graphic ? buildGraphicLabel(inst.graphic) : buildLabel(font, inst.text, opts);
+      if (!base) { warnings.push(`Face ${fi + 1}: "${inst.text}" has no drawable glyphs in this font`); continue; }
+      let ang = (Li.rotation * Math.PI) / 180;
+      if (Li.mode === 'justify' && Li.orient === 'toward') {
+        ang += Math.atan2(inst.direction[1], inst.direction[0]) - Math.PI / 2;
+      }
+      const label = rotateLabel(base, ang);
+      const lopts = {
+        mode: Li.mode, margin: Li.margin, offset: [Li.offsetX, Li.offsetY],
+        direction: inst.direction, cornerIdx: inst.cornerIdx, centerOn: Li.centerOn,
+      };
+      let analysis = analyzeLabel(flat, label, lopts);
+      if (analysis.fit <= 0) {
+        warnings.push(`Face ${fi + 1}: no room for "${inst.text}" (${analysis.reason || 'margin too large'})`);
+      }
+      items.push({ face, fi, inst, Li, opts, ang, label, lopts, analysis });
+    }
+  });
+
+  // Decide scales. Fit mode targets the largest size that fits; fixed mode
+  // uses the requested height but shrinks when it would cross the margin.
+  const desired = (it) => (it.Li.sizeMode === 'fit' ? it.analysis.fit * it.Li.fill : it.Li.size);
+  const uniformItems = items.filter((it) => it.Li.uniform);
+  const uniformScale = uniformItems.length
+    ? Math.min(...uniformItems.map((it) => Math.min(desired(it), it.analysis.fit)))
+    : 0;
+  for (const it of items) {
+    const want = desired(it);
+    let s = it.Li.uniform ? uniformScale : Math.min(want, it.analysis.fit);
+    if (it.Li.sizeMode === 'fixed' && s < want - 1e-6) {
+      it.shrunk = true;
+    }
+    it.scale = s;
+    let p = placeLabel(it.analysis, it.label, s, it.lopts);
+    if (!p && it.lopts.cornerIdx != null) {
+      // Too big for the corner cell: fall back to the whole face.
+      it.analysis = analyzeLabel(it.face.flat, it.label, { ...it.lopts, cornerIdx: null });
+      p = placeLabel(it.analysis, it.label, s, it.lopts);
+    }
+    it.pos = p;
+  }
+  const shrunk = items.filter((it) => it.shrunk && it.scale > 0);
+  if (shrunk.length) {
+    const min = Math.min(...shrunk.map((it) => it.scale));
+    warnings.push(
+      `Requested ${items[0].Li.size} mm characters don't fit inside the margin on ${new Set(shrunk.map((s) => s.fi)).size} face(s); ` +
+      `reduced to ${min.toFixed(2)} mm${items[0].Li.uniform ? ' on all faces (uniform)' : ''}.`,
+    );
+  }
+  const contents = die.faces.map((_, i) => (graphicFor(i) ? { graphic: graphicFor(i).name } : { text: allTexts[i] }));
+  return { die, items, warnings, texts: allTexts, contents };
+}
+
+/**
+ * Final label outlines (mm, face frame) for one planned item, re-flattened at
+ * the real scale so curve error matches settings.curveTolerance in mm.
+ */
+export function labelOutlines(item, font, settings) {
+  if (!item.pos || item.scale <= 0) return [];
+  const tol = settings.curveTolerance / item.scale;
+  // Graphics are already vectors; text is re-flattened at the final scale.
+  const fine = item.inst.graphic
+    ? item.label
+    : rotateLabel(buildLabel(font, item.inst.text, { ...item.opts, tol }), item.ang);
+  const { pos, scale } = item;
+  return fine.parts.map((rings) => rings.map((ring) => ring.map(([x, y]) => [pos[0] + x * scale, pos[1] + y * scale])));
+}
+
+/** Build the final manifold. `wasm` is the initialized manifold-3d module. */
+export function buildDieMesh(wasm, settings, font) {
+  const { Manifold, CrossSection } = wasm;
+  const plan = planLabels(settings, font);
+  const { die } = plan;
+  const trash = [];
+  const keep = (m) => { trash.push(m); return m; };
+
+  try {
+    let body;
+    if (die.rounding > 1e-4) {
+      body = keep(Manifold.hull(roundedBodyPoints(die, die.rounding, Math.max(2, settings.sphereDetail | 0))));
+    } else {
+      body = keep(Manifold.hull(die.verts));
+    }
+    // Tag the body so triangles can be traced back after booleans.
+    body = keep(body.asOriginal());
+    const bodyId = body.originalID();
+
+    const solids = [];
+    const draftLoss = [];
+    const engrave = settings.style !== 'emboss';
+    const depth = Math.max(0.05, settings.depth);
+    for (const item of plan.items) {
+      const parts = labelOutlines(item, font, settings);
+      if (!parts.length) continue;
+      let cs = null;
+      const fill = item.label.fill || 'NonZero';
+      for (const rings of parts) {
+        const piece = keep(new CrossSection(rings, fill));
+        cs = cs ? keep(cs.add(piece)) : piece;
+      }
+      if (Math.abs(settings.strokeAdjust) > 1e-6) {
+        cs = keep(cs.offset(settings.strokeAdjust, 'Round', 2, 24));
+      }
+      // Remove points closer than a fraction of the curve tolerance.
+      cs = keep(cs.simplify(settings.curveTolerance * 0.25));
+      if (cs.isEmpty()) continue;
+      // Engrave: cutter from the floor (-depth) up through the surface into
+      // air (+over). Emboss: from the top (+depth) down into the body
+      // (-over). With draft, the narrow end is the floor/top and the outline
+      // exactly matches the layout where it meets the face surface.
+      const over = 0.5;
+      const { solid, lostArea } = draftedSolid(wasm, cs, {
+        z0: engrave ? -depth : depth,
+        zs: 0,
+        z1: engrave ? over : -over,
+        angle: (Math.max(0, Math.min(60, settings.draftAngle || 0)) * Math.PI) / 180,
+        tol: settings.curveTolerance,
+      });
+      if (lostArea > 0.05) {
+        draftLoss.push(`${item.inst.text} (face ${item.fi + 1}, ${(lostArea * 100).toFixed(0)}%)`);
+      }
+      if (!solid) continue;
+      keep(solid);
+      solids.push(keep(solid.transform(faceMatrix(item.face))));
+    }
+
+    if (draftLoss.length) {
+      plan.warnings.push(
+        `Draft angle is too steep for the stroke width: parts of ${draftLoss.slice(0, 4).join(', ')}` +
+        `${draftLoss.length > 4 ? ` and ${draftLoss.length - 4} more` : ''} don't reach full depth. ` +
+        'Reduce the draft angle or depth, or increase stroke weight.',
+      );
+    }
+    let result = body;
+    if (solids.length) {
+      const all = keep(Manifold.union(solids));
+      result = keep(engrave ? body.subtract(all) : body.add(all));
+      result = dropSlivers(Manifold, result, keep);
+    }
+    // Which triangles came from labels (for preview colouring), read from
+    // manifold's provenance runs.
+    const raw = result.getMesh();
+    const rawLabel = new Uint8Array(raw.triVerts.length / 3);
+    if (raw.runIndex && raw.runOriginalID) {
+      for (let r = 0; r < raw.runOriginalID.length; r++) {
+        if (raw.runOriginalID[r] === bodyId) continue;
+        rawLabel.fill(1, raw.runIndex[r] / 3, raw.runIndex[r + 1] / 3);
+      }
+    }
+    // Collapse zero-area triangles and redundant collinear vertices left at
+    // coplanar junctions. Provenance boundaries block simplification, so do
+    // it on a provenance-free copy. 10 nm is far below any printer's
+    // resolution, and manifold guarantees the result stays watertight.
+    const plain = keep(new Manifold(new wasm.Mesh({ numProp: 3, vertProperties: raw.vertProperties, triVerts: raw.triVerts })));
+    result = keep(plain.simplify(1e-5));
+    const mesh = result.getMesh();
+    const triLabel = transferLabels(raw, rawLabel, mesh);
+    const stats = {
+      status: result.status(),
+      genus: result.genus(),
+      triangles: result.numTri(),
+      vertices: result.numVert(),
+      volume: result.volume(),
+      surfaceArea: result.surfaceArea(),
+    };
+    return {
+      positions: mesh.vertProperties.slice(), // numProp is 3: plain xyz
+      indices: mesh.triVerts.slice(),
+      triLabel,
+      stats,
+      plan,
+    };
+  } finally {
+    for (const m of trash) { try { m.delete(); } catch { /* already freed */ } }
+  }
+}

@@ -1,0 +1,269 @@
+// Layout + mesh-quality tests. Run: node test/layout.test.mjs
+import Module from 'manifold-3d';
+import { parse } from 'opentype.js/dist/opentype.mjs';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { planLabels, labelOutlines, buildDieMesh, DEFAULT_SETTINGS } from '../src/core/build.js';
+import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/core/layout.js';
+import { DICE } from '../src/core/dice.js';
+import { draftedSolid } from '../src/core/draft.js';
+import { traceField, ringArea } from '../src/core/trace.js';
+
+const buf = readFileSync(new URL('../node_modules/@fontsource/roboto-condensed/files/roboto-condensed-latin-700-normal.woff', import.meta.url));
+const font = parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+const wasm = await Module(); wasm.setup();
+
+let passed = 0;
+const test = (name, fn) => {
+  try { fn(); passed++; console.log(`ok   ${name}`); } catch (e) { console.log(`FAIL ${name}\n     ${e.message}`); process.exitCode = 1; }
+};
+const settingsFor = (type, layout = {}, extra = {}) => ({
+  ...structuredClone(DEFAULT_SETTINGS), type, size: DICE[type].defaultSize, ...extra,
+  layout: { ...DEFAULT_SETTINGS.layout, ...layout },
+});
+
+/** Max signed distance a point set pokes outside a convex polygon. */
+function maxViolation(poly, pts) {
+  let worst = -Infinity;
+  for (const { n, d } of halfPlanes(poly)) for (const p of pts) worst = Math.max(worst, n[0] * p[0] + n[1] * p[1] - d);
+  return worst;
+}
+
+const LAYOUTS = [
+  { mode: 'center', sizeMode: 'fit' },
+  { mode: 'center', sizeMode: 'fixed', size: 4 },
+  { mode: 'box', sizeMode: 'fit' },
+  { mode: 'box', sizeMode: 'fixed', size: 4 },
+  { mode: 'justify', sizeMode: 'fixed', size: 3, direction: 'bottom-right' },
+  { mode: 'justify', sizeMode: 'fixed', size: 3, direction: 'top', snapCorner: true, orient: 'toward' },
+];
+
+for (const type of Object.keys(DICE)) {
+  for (const L of LAYOUTS) {
+    test(`${type} ${JSON.stringify(L)}: every label stays inside the margin`, () => {
+      const s = settingsFor(type, L);
+      const plan = planLabels(s, font);
+      assert.ok(plan.items.length > 0);
+      for (const it of plan.items) {
+        assert.ok(it.pos, `face ${it.fi} not placed`);
+        const region = insetPolygon(it.face.flat, it.Li.margin);
+        const pts = labelOutlines(it, font, s).flat(2);
+        const v = maxViolation(region, pts);
+        assert.ok(v < 0.01, `face ${it.fi} "${it.inst.text}" crosses margin by ${v.toFixed(4)} mm`);
+      }
+    });
+  }
+}
+
+test('uniform sizing gives identical character height on every face', () => {
+  const plan = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fit', uniform: true }), font);
+  const sizes = new Set(plan.items.map((it) => it.scale.toFixed(6)));
+  assert.equal(sizes.size, 1);
+});
+
+test('non-uniform fit lets single digits grow larger than double digits', () => {
+  const plan = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fit', uniform: false }), font);
+  const one = plan.items.find((it) => it.inst.text === '1').scale;
+  const twenty = plan.items.find((it) => it.inst.text === '20').scale;
+  assert.ok(one > twenty * 1.1, `1:${one} 20:${twenty}`);
+});
+
+test('fixed size is honoured exactly when it fits', () => {
+  const plan = planLabels(settingsFor('d6', { mode: 'center', sizeMode: 'fixed', size: 5 }), font);
+  for (const it of plan.items) assert.equal(it.scale, 5);
+  assert.equal(plan.warnings.length, 0);
+});
+
+test('fixed size that does not fit shrinks and warns', () => {
+  const plan = planLabels(settingsFor('d20', { mode: 'center', sizeMode: 'fixed', size: 9 }), font);
+  assert.ok(plan.items.every((it) => it.scale < 9));
+  assert.ok(plan.warnings.some((w) => /reduced/.test(w)));
+});
+
+test('center mode puts the ink box center on the face centroid', () => {
+  const s = settingsFor('d6', { mode: 'center', sizeMode: 'fixed', size: 5 });
+  const plan = planLabels(s, font);
+  for (const it of plan.items) {
+    const pts = labelOutlines(it, font, s).flat(2);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const c = polygonCentroid(it.face.flat);
+    assert.ok(Math.hypot(cx - c[0], cy - c[1]) < 0.01, `face ${it.fi} off by ${Math.hypot(cx - c[0], cy - c[1])}`);
+  }
+});
+
+test('justify bottom-right on a d6 touches both the bottom and right margins', () => {
+  const s = settingsFor('d6', { mode: 'justify', sizeMode: 'fixed', size: 4, direction: 'bottom-right', margin: 1 });
+  const plan = planLabels(s, font);
+  for (const it of plan.items) {
+    const region = insetPolygon(it.face.flat, 1);
+    const pts = labelOutlines(it, font, s).flat(2);
+    const maxX = Math.max(...pts.map((p) => p[0])), minY = Math.min(...pts.map((p) => p[1]));
+    const rMaxX = Math.max(...region.map((p) => p[0])), rMinY = Math.min(...region.map((p) => p[1]));
+    assert.ok(Math.abs(maxX - rMaxX) < 0.02 && Math.abs(minY - rMinY) < 0.02, `face ${it.fi}: ${maxX} vs ${rMaxX}, ${minY} vs ${rMinY}`);
+  }
+});
+
+test('d4 vertex style: three labels per face, one per corner cell, no overlaps', () => {
+  const s = settingsFor('d4', {}, { d4Style: 'vertex' });
+  const plan = planLabels(s, font);
+  assert.equal(plan.items.length, 12);
+  for (let f = 0; f < 4; f++) {
+    const hulls = plan.items.filter((it) => it.fi === f).map((it) => convexHull(labelOutlines(it, font, s).flat(2)));
+    assert.equal(hulls.length, 3);
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) {
+      // Separating-axis check between convex hulls.
+      const sep = [hulls[i], hulls[j]].some((h) => halfPlanes(h).some(({ n, d }) => hulls[h === hulls[i] ? j : i].every((p) => n[0] * p[0] + n[1] * p[1] >= d - 1e-6)));
+      assert.ok(sep, `face ${f}: labels ${i} and ${j} overlap`);
+    }
+  }
+});
+
+test('6 and 9 get orientation marks; 16 and 19 do not', () => {
+  const plan = planLabels(settingsFor('d20'), font);
+  const mark = (t) => plan.items.find((it) => it.inst.text === t).opts.mark;
+  assert.equal(mark('6'), 'underline');
+  assert.equal(mark('9'), 'underline');
+  assert.equal(mark('16'), 'none');
+  assert.equal(mark('19'), 'none');
+});
+
+test('opposite faces sum to n+1', () => {
+  for (const type of ['d6', 'd8', 'd12', 'd20']) {
+    const plan = planLabels(settingsFor(type), font);
+    const n = plan.die.faces.length;
+    plan.die.faces.forEach((f, i) => assert.equal(+plan.texts[i] + +plan.texts[f.opposite], n + 1));
+  }
+});
+
+// ------------------------------------------------------------ mesh quality --
+function meshReport(positions, indices) {
+  const edges = new Map();
+  let degenerate = 0;
+  for (let t = 0; t < indices.length; t += 3) {
+    const tri = [indices[t], indices[t + 1], indices[t + 2]];
+    const [a, b, c] = tri.map((i) => [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const area = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+    if (area < 1e-10) degenerate++;
+    for (let k = 0; k < 3; k++) {
+      const p = tri[k], q = tri[(k + 1) % 3];
+      const key = `${p},${q}`;
+      edges.set(key, (edges.get(key) || 0) + 1);
+    }
+  }
+  let bad = 0;
+  for (const [key, count] of edges) {
+    const [p, q] = key.split(',');
+    if (count !== 1 || edges.get(`${q},${p}`) !== 1) bad++;
+  }
+  return { degenerate, badEdges: bad };
+}
+
+for (const type of Object.keys(DICE)) {
+  for (const style of ['engrave', 'emboss']) {
+    test(`${type} ${style}: closed 2-manifold, consistent winding, no degenerate triangles`, () => {
+      const r = buildDieMesh(wasm, settingsFor(type, {}, { style }), font);
+      assert.equal(r.stats.status, 'NoError');
+      assert.equal(r.stats.genus, 0);
+      const q = meshReport(r.positions, r.indices);
+      assert.equal(q.badEdges, 0, `${q.badEdges} non-manifold or mis-wound edges`);
+      assert.equal(q.degenerate, 0, `${q.degenerate} zero-area triangles`);
+      assert.ok(r.triLabel.some((x) => x === 1), 'label triangles tracked');
+    });
+  }
+}
+
+for (const [type, style, draftAngle] of [['d20', 'engrave', 15], ['d6', 'emboss', 20], ['d10', 'engrave', 30], ['d4', 'engrave', 10]]) {
+  test(`${type} ${style} with ${draftAngle}° draft: single watertight body, clean edges`, () => {
+    const r = buildDieMesh(wasm, settingsFor(type, {}, { style, draftAngle }), font);
+    assert.equal(r.stats.status, 'NoError');
+    assert.equal(r.stats.genus, 0, `genus ${r.stats.genus}`);
+    const q = meshReport(r.positions, r.indices);
+    assert.equal(q.badEdges, 0);
+    assert.equal(q.degenerate, 0);
+  });
+}
+
+test('draft keeps the surface outline (sharp corners) and narrows the floor', () => {
+  const sq = new wasm.CrossSection([[[0, 0], [4, 0], [4, 4], [0, 4]]]);
+  const ang = 20 * Math.PI / 180;
+  const { solid } = draftedSolid(wasm, sq, { z0: -1, zs: 0, z1: 0.5, angle: ang, tol: 0.002 });
+  const surf = solid.slice(0).area(), floor = solid.slice(-0.999).area();
+  assert.ok(Math.abs(surf - 16) < 0.01, `surface ${surf}`);
+  const w = 4 - 2 * Math.tan(ang) * 0.999;
+  assert.ok(Math.abs(floor - w * w) < 0.02, `floor ${floor} vs ${w * w}`);
+});
+
+test('sharp edges (no rounding) and heavy stroke adjust still produce valid meshes', () => {
+  for (const extra of [{ rounding: 0 }, { edges: 'sharp' }, { rounding: 3 }, { strokeAdjust: 0.25 }, { strokeAdjust: -0.15 }, { tracking: -0.25 }]) {
+    const r = buildDieMesh(wasm, settingsFor('d12', {}, extra), font);
+    assert.equal(r.stats.status, 'NoError', JSON.stringify(extra));
+    assert.equal(meshReport(r.positions, r.indices).badEdges, 0, JSON.stringify(extra));
+  }
+});
+
+// ---------------------------------------------------------------- tracing --
+function ringImage(size, rOut, rIn) {
+  // Anti-aliased annulus via 4x4 supersampling.
+  const f = new Float32Array(size * size), c = size / 2;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let cov = 0;
+    for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) {
+      const d = Math.hypot(x + (sx + 0.5) / 4 - c, y + (sy + 0.5) / 4 - c);
+      if (d <= rOut && d >= rIn) cov++;
+    }
+    f[y * size + x] = cov / 16;
+  }
+  return f;
+}
+
+test('tracer: anti-aliased ring → 2 smooth contours with sub-pixel accurate area', () => {
+  const size = 200, R = 80, r = 40;
+  const t = traceField(ringImage(size, R, r), size, size, { threshold: 0.5, smooth: 0, simplify: 0.05 });
+  assert.equal(t.contours.length, 2);
+  // Normalized to height 1 → scale back to pixels.
+  const k = 2 * R;
+  const areas = t.contours.map((c) => Math.abs(ringArea(c)) * k * k).sort((a, b) => b - a);
+  assert.ok(Math.abs(areas[0] - Math.PI * R * R) / (Math.PI * R * R) < 0.005, `outer ${areas[0]}`);
+  assert.ok(Math.abs(areas[1] - Math.PI * r * r) / (Math.PI * r * r) < 0.01, `inner ${areas[1]}`);
+  assert.ok(Math.abs(t.aspect - 1) < 0.01);
+});
+
+test('tracer: specks below min area are dropped; empty image gives no contours', () => {
+  const size = 64, f = new Float32Array(size * size);
+  f[10 * size + 10] = 1; // single-pixel speck
+  assert.equal(traceField(f, size, size, { minArea: 4, smooth: 0 }).contours.length, 0);
+  assert.equal(traceField(new Float32Array(size * size), size, size).contours.length, 0);
+});
+
+test('image graphic on faces: fits margin, valid mesh, engrave + emboss + draft', () => {
+  const size = 160;
+  const g = traceField(ringImage(size, 70, 30), size, size, { smooth: 1 });
+  for (const extra of [{}, { style: 'emboss' }, { draftAngle: 15 }]) {
+    const s = settingsFor('d20', {}, { ...extra, graphics: { logo: { name: 'logo', ...g } }, faceOverrides: { 3: { graphic: 'logo' }, 7: { graphic: 'logo', mode: 'justify', direction: 'top', sizeMode: 'fixed', size: 3 } } });
+    const plan = planLabels(s, font);
+    const gi = plan.items.filter((it) => it.inst.graphic);
+    assert.equal(gi.length, 2);
+    for (const it of gi) {
+      const v = maxViolation(insetPolygon(it.face.flat, it.Li.margin), labelOutlines(it, font, s).flat(2));
+      assert.ok(v < 0.01, `graphic crosses margin by ${v}`);
+    }
+    const r = buildDieMesh(wasm, s, font);
+    assert.equal(r.stats.status, 'NoError');
+    assert.equal(r.stats.genus, 0);
+    assert.equal(meshReport(r.positions, r.indices).badEdges, 0);
+    assert.equal(meshReport(r.positions, r.indices).degenerate, 0);
+  }
+});
+
+test('per-face partial override: only the overridden key differs', () => {
+  const s = settingsFor('d6', { mode: 'center', sizeMode: 'fixed', size: 4, uniform: false }, { faceOverrides: { 2: { mode: 'justify', direction: 'top-left' } } });
+  const plan = planLabels(s, font);
+  const f2 = plan.items.find((it) => it.fi === 2), f1 = plan.items.find((it) => it.fi === 1);
+  assert.equal(f2.Li.mode, 'justify');
+  assert.equal(f2.Li.size, 4);
+  assert.equal(f1.Li.mode, 'center');
+});
+
+console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

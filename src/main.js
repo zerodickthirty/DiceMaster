@@ -1,0 +1,629 @@
+import './style.css';
+import { parse } from 'opentype.js';
+import { Viewer } from './viewer.js';
+import { toSTL, to3MF } from './export.js';
+import { DICE } from './core/dice.js';
+import { DEFAULT_SETTINGS, DEFAULT_LAYOUT } from './core/build.js';
+import { DEFAULT_TRACE, readAsDataURL, traceImage, drawPreview } from './images.js';
+
+import robotoCondensed from '@fontsource/roboto-condensed/files/roboto-condensed-latin-700-normal.woff?url';
+import oswald from '@fontsource/oswald/files/oswald-latin-600-normal.woff?url';
+import bebas from '@fontsource/bebas-neue/files/bebas-neue-latin-400-normal.woff?url';
+import cinzel from '@fontsource/cinzel/files/cinzel-latin-700-normal.woff?url';
+import orbitron from '@fontsource/orbitron/files/orbitron-latin-700-normal.woff?url';
+
+const BUILTIN_FONTS = [
+  { key: 'roboto-condensed', name: 'Roboto Condensed Bold', url: robotoCondensed },
+  { key: 'oswald', name: 'Oswald SemiBold', url: oswald },
+  { key: 'bebas', name: 'Bebas Neue', url: bebas },
+  { key: 'cinzel', name: 'Cinzel Bold', url: cinzel },
+  { key: 'orbitron', name: 'Orbitron Bold', url: orbitron },
+];
+
+// ---------------------------------------------------------------- state ----
+const STORAGE_KEY = 'dicemaster.settings.v1';
+const IMAGES_KEY = 'dicemaster.images.v1';
+let settings = structuredClone(DEFAULT_SETTINGS);
+settings.fontKey = 'roboto-condensed';
+settings.color = '#e8e4dc';
+settings.ink = '#1f2a44';
+settings.showOverlay = true;
+settings.showWire = false;
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+  if (saved) settings = { ...settings, ...saved, layout: { ...DEFAULT_LAYOUT, ...saved.layout } };
+} catch { /* storage unavailable */ }
+const save = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch { /* ignore */ } };
+// Source images (for re-tracing) live apart from settings; they can be big.
+let imageSources = {};
+try { imageSources = JSON.parse(localStorage.getItem(IMAGES_KEY) || '{}') || {}; } catch { /* ignore */ }
+const saveImages = () => { try { localStorage.setItem(IMAGES_KEY, JSON.stringify(imageSources)); } catch { /* quota: keep in memory */ } };
+settings.graphics ||= {};
+
+const fontBuffers = new Map(); // key -> ArrayBuffer
+const customFonts = [];        // {key, name}
+let selectedFace = null;
+let lastResult = null;
+let lastTexts = [];
+let lastContents = [];
+let lastRoundingMax = null;
+
+// --------------------------------------------------------------- worker ----
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+const sentFonts = new Set();
+let reqId = 0, pending = false, queued = false, lastType = null;
+
+function requestBuild() {
+  if (pending) { queued = true; return; }
+  const buf = fontBuffers.get(settings.fontKey);
+  if (!buf) return;
+  pending = true;
+  setStatus('busy', 'Building…');
+  const msg = { id: ++reqId, settings: workerSettings(), fontKey: settings.fontKey };
+  if (!sentFonts.has(settings.fontKey)) { msg.fontBuffer = buf.slice(0); sentFonts.add(settings.fontKey); }
+  worker.postMessage(msg);
+}
+let debounce = 0;
+function rebuild() { save(); clearTimeout(debounce); debounce = setTimeout(requestBuild, 90); }
+
+function workerSettings() {
+  const { fontKey, color, ink, showOverlay, showWire, ...s } = settings;
+  return s;
+}
+
+worker.onmessage = (e) => {
+  pending = false;
+  const r = e.data;
+  if (queued) { queued = false; requestBuild(); }
+  if (!r.ok) { setStatus('err', r.error); return; }
+  lastResult = r;
+  lastTexts = r.texts;
+  lastContents = r.contents || [];
+  lastRoundingMax = r.roundingMax;
+  const fit = lastType !== settings.type;
+  lastType = settings.type;
+  viewer.setMesh(r.positions, r.indices, r.faces, fit, r.triLabel);
+  viewer.setOverlays(r.overlays, settings.showOverlay);
+  const good = r.stats.status === 'NoError' && r.stats.genus === 0;
+  const sizes = r.labels.map((l) => l.scale).filter((s) => s > 0);
+  const hmin = Math.min(...sizes), hmax = Math.max(...sizes);
+  const hTxt = sizes.length ? (Math.abs(hmax - hmin) < 0.005 ? `${hmin.toFixed(2)} mm` : `${hmin.toFixed(2)}–${hmax.toFixed(2)} mm`) : '—';
+  setStatus(good ? 'ok' : 'err',
+    `${good ? 'Watertight manifold' : `Mesh problem: ${r.stats.status}, genus ${r.stats.genus}`} · ` +
+    `${r.stats.triangles.toLocaleString()} tris · char height ${hTxt} · ${r.stats.ms.toFixed(0)} ms`);
+  $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('');
+  const rh = $('#roundingHint');
+  if (rh) rh.textContent = `Up to ${(r.roundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
+  renderFaceChips();
+};
+worker.onerror = (e) => { pending = false; setStatus('err', e.message || 'Worker failed'); };
+
+// ------------------------------------------------------------------ dom ----
+const $ = (s, el = document) => el.querySelector(s);
+const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function setStatus(kind, text) {
+  const el = $('#status');
+  el.className = `status ${kind}`;
+  el.textContent = text;
+}
+
+const viewer = new Viewer($('#view'));
+viewer.setColor(settings.color);
+viewer.setInk(settings.ink || '#1f2a44');
+viewer.setWireframe(settings.showWire);
+viewer.onFaceClick = (idx) => selectFace(idx);
+
+// Generic control builders. Each binds to obj[key] and calls onChange.
+function field(label, input, hint) {
+  const wrap = document.createElement('label');
+  wrap.className = 'field';
+  wrap.innerHTML = `<span class="lbl">${label}${hint ? ` <i title="${escapeHtml(hint)}">?</i>` : ''}</span>`;
+  wrap.appendChild(input);
+  return wrap;
+}
+function num(obj, key, { min, max, step, unit = '', onChange, id, hint, label }) {
+  const box = document.createElement('div');
+  box.className = 'num';
+  const r = document.createElement('input');
+  r.type = 'range'; r.min = min; r.max = max; r.step = step; r.value = obj[key];
+  if (id) r.id = id;
+  const n = document.createElement('input');
+  n.type = 'number'; n.min = min; n.step = step; n.value = obj[key];
+  const u = document.createElement('span'); u.className = 'unit'; u.textContent = unit;
+  const set = (v, src) => {
+    v = parseFloat(v);
+    if (!Number.isFinite(v)) return;
+    obj[key] = v;
+    if (src !== r) r.value = v;
+    if (src !== n) n.value = v;
+    onChange();
+  };
+  r.oninput = () => set(r.value, r);
+  n.onchange = () => set(n.value, n);
+  box.append(r, n, u);
+  return field(label, box, hint);
+}
+function select(obj, key, options, { onChange, label, hint }) {
+  const s = document.createElement('select');
+  for (const [v, t] of options) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = t;
+    s.appendChild(o);
+  }
+  s.value = obj[key];
+  s.onchange = () => { obj[key] = s.value; onChange(); };
+  return field(label, s, hint);
+}
+function seg(obj, key, options, { onChange, label, hint }) {
+  const box = document.createElement('div');
+  box.className = 'seg';
+  for (const [v, t] of options) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = t; b.dataset.v = v;
+    if (String(obj[key]) === String(v)) b.classList.add('on');
+    b.onclick = () => {
+      obj[key] = typeof obj[key] === 'boolean' ? v === 'true' : v;
+      box.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      onChange();
+    };
+    box.appendChild(b);
+  }
+  return field(label, box, hint);
+}
+function check(obj, key, { onChange, label, hint }) {
+  const c = document.createElement('input');
+  c.type = 'checkbox'; c.checked = !!obj[key];
+  c.onchange = () => { obj[key] = c.checked; onChange(); };
+  const f = field(label, c, hint);
+  f.classList.add('check');
+  return f;
+}
+function compass(obj, key, { onChange, label, hint }) {
+  const grid = document.createElement('div');
+  grid.className = 'compass';
+  const cells = [
+    ['top-left', '↖'], ['top', '↑'], ['top-right', '↗'],
+    ['left', '←'], [null, '•'], ['right', '→'],
+    ['bottom-left', '↙'], ['bottom', '↓'], ['bottom-right', '↘'],
+  ];
+  for (const [v, t] of cells) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = t;
+    if (!v) { b.disabled = true; } else {
+      b.title = v;
+      if (obj[key] === v) b.classList.add('on');
+      b.onclick = () => {
+        obj[key] = v;
+        grid.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        onChange();
+      };
+    }
+    grid.appendChild(b);
+  }
+  return field(label, grid, hint);
+}
+function section(title, open = true) {
+  const d = document.createElement('details');
+  d.open = open;
+  d.innerHTML = `<summary>${title}</summary>`;
+  const body = document.createElement('div');
+  body.className = 'body';
+  d.appendChild(body);
+  return [d, body];
+}
+
+/** Layout controls, reused for global layout and per-face overrides. */
+function layoutControls(L, onChange, el) {
+  const redraw = () => { el.innerHTML = ''; layoutControls(L, onChange, el); };
+  const changed = () => onChange();
+  el.append(
+    seg(L, 'mode', [['center', 'Center'], ['box', 'Fit box'], ['justify', 'Justify']], {
+      label: 'Placement',
+      hint: 'Center: label centered on the face center.\nFit box: label centered in the largest box that fits inside the face, inset by the edge margin.\nJustify: label pushed toward a corner or edge.',
+      onChange: () => { changed(); redraw(); },
+    }),
+    num(L, 'margin', { label: 'Edge margin', min: 0, max: 5, step: 0.05, unit: 'mm', onChange: changed,
+      hint: 'Minimum distance between any part of a label and the edge of the flat face (after edge rounding).' }),
+  );
+  if (L.mode === 'justify') {
+    el.append(
+      compass(L, 'direction', { label: 'Toward', onChange: changed,
+        hint: 'Direction the label is pushed. It slides until it touches the margin.' }),
+      check(L, 'snapCorner', { label: 'Snap to nearest corner', onChange: changed,
+        hint: 'Aim at the face corner closest to the chosen direction (triangles, kites, pentagons).' }),
+      seg(L, 'orient', [['upright', 'Upright'], ['toward', 'Point toward']], { label: 'Orientation', onChange: changed }),
+    );
+  }
+  el.append(
+    seg(L, 'sizeMode', [['fixed', 'Fixed height'], ['fit', 'Fit to space']], {
+      label: 'Size', onChange: () => { changed(); redraw(); },
+    }),
+  );
+  if (L.sizeMode === 'fixed') {
+    el.append(num(L, 'size', { label: 'Character height', min: 1, max: 20, step: 0.1, unit: 'mm', onChange: changed,
+      hint: 'Cap height of the font. "1" and "20" get the same height. Shrinks only if it would cross the margin.' }));
+  } else {
+    el.append(num(L, 'fill', { label: 'Fill', min: 0.3, max: 1, step: 0.01, unit: '×', onChange: changed,
+      hint: 'Fraction of the largest size that fits.' }));
+  }
+  el.append(
+    check(L, 'uniform', { label: 'Same size on all faces', onChange: changed,
+      hint: 'Use one character height for the whole die: the largest that fits on every face.' }),
+    num(L, 'rotation', { label: 'Rotation', min: -180, max: 180, step: 1, unit: '°', onChange: changed }),
+  );
+  if (L.mode === 'center') {
+    el.append(
+      num(L, 'offsetX', { label: 'Offset X', min: -5, max: 5, step: 0.05, unit: 'mm', onChange: changed }),
+      num(L, 'offsetY', { label: 'Offset Y', min: -5, max: 5, step: 0.05, unit: 'mm', onChange: changed }),
+    );
+  }
+  el.append(seg(L, 'centerOn', [['ink', 'Glyph ink'], ['cap', 'Cap height']], {
+    label: 'Center using', onChange: changed,
+    hint: 'Glyph ink centers the visible shape. Cap height keeps every baseline at the same height.',
+  }));
+}
+
+function buildPanel() {
+  const root = $('#controls');
+  root.innerHTML = '';
+  const onChange = () => rebuild();
+
+  // Die
+  const [dDie, bDie] = section('Die');
+  bDie.append(
+    select(settings, 'type', Object.entries(DICE).map(([k, d]) => [k, d.name]), {
+      label: 'Type',
+      onChange: () => {
+        settings.size = DICE[settings.type].defaultSize;
+        settings.labels = null;
+        settings.faceOverrides = {};
+        selectFace(null);
+        buildPanel(); rebuild();
+      },
+    }),
+    num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm', onChange }),
+    seg(settings, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded']], {
+      label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }),
+  );
+  if (settings.edges !== 'sharp') {
+    const rf = num(settings, 'rounding', { label: 'Edge radius', min: 0.1, max: 4, step: 0.05, unit: 'mm', onChange,
+      hint: 'True constant-radius fillet. Type any value; the slider covers common sizes. Faces stay flat and in place, and margins are measured from where the flat ends.' });
+    const hintEl = document.createElement('span');
+    hintEl.className = 'muted small'; hintEl.id = 'roundingHint';
+    if (lastRoundingMax) hintEl.textContent = `Up to ${(lastRoundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
+    rf.appendChild(hintEl);
+    bDie.append(rf);
+  }
+  if (settings.type === 'd10' || settings.type === 'd00') {
+    bDie.append(num(settings, 'd10Height', { label: 'Pole height', min: 1.1, max: 2.6, step: 0.01, unit: '×', onChange,
+      hint: 'Apex height relative to ring radius. 1.809 is the dual of a uniform antiprism.' }));
+  }
+  if (settings.type === 'd4') {
+    bDie.append(seg(settings, 'd4Style', [['vertex', 'Numbers at corners'], ['face', 'One per face']], {
+      label: 'd4 style', onChange: () => { buildPanel(); rebuild(); } }));
+  }
+
+  // Characters
+  const [dTxt, bTxt] = section('Characters');
+  const fontSel = select(settings, 'fontKey', [...BUILTIN_FONTS, ...customFonts].map((f) => [f.key, f.name]), {
+    label: 'Font', onChange: () => loadFont(settings.fontKey).then(rebuild),
+  });
+  const up = document.createElement('input');
+  up.type = 'file'; up.accept = '.ttf,.otf,.woff'; up.id = 'fontUpload';
+  up.onchange = async () => {
+    const file = up.files[0];
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    try {
+      parse(buf.slice(0));
+    } catch (err) { setStatus('err', `Could not read font: ${err.message}`); return; }
+    const key = `custom:${file.name}:${file.size}`;
+    fontBuffers.set(key, buf);
+    if (!customFonts.some((f) => f.key === key)) customFonts.push({ key, name: file.name });
+    settings.fontKey = key;
+    buildPanel(); rebuild();
+  };
+  const upLbl = document.createElement('label');
+  upLbl.className = 'upload';
+  upLbl.textContent = 'Upload font (.ttf .otf .woff)';
+  upLbl.appendChild(up);
+  bTxt.append(
+    fontSel, upLbl,
+    seg(settings, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange }),
+    num(settings, 'depth', { label: settings.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
+    num(settings, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
+      hint: 'Tapers the walls of engravings (narrower at the floor) or embossing (narrower at the top). The outline on the face surface stays exactly as laid out. Helps paint-fill, cleaning, and resin/mold release.' }),
+    num(settings, 'tracking', { label: 'Letter spacing', min: -0.3, max: 0.6, step: 0.01, unit: 'cap', onChange,
+      hint: 'Extra space between characters, as a fraction of character height. Measured between glyph advances, after kerning.' }),
+    check(settings, 'kerning', { label: 'Use font kerning', onChange }),
+    num(settings, 'strokeAdjust', { label: 'Stroke weight', min: -0.3, max: 0.3, step: 0.01, unit: 'mm', onChange,
+      hint: 'Grow (+) or shrink (−) glyph outlines. Helps thin fonts survive printing.' }),
+    select(settings, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
+      label: '6 / 9 marker', onChange, hint: 'Added automatically to labels that read as another label upside down.' }),
+  );
+
+  // Layout
+  const [dLay, bLay] = section('Placement & scaling');
+  layoutControls(settings.layout, onChange, bLay);
+
+  // Faces
+  const [dFace, bFace] = section('Faces');
+  bFace.innerHTML = '<p class="muted">Click a face on the die or below to change its text or image, or give it its own justification and size.</p><div id="faceChips" class="chips"></div><div id="faceEditor"></div><button type="button" id="resetFaces" class="link">Reset all face edits</button>';
+  $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
+
+  // Images
+  const [dImg, bImg] = section('Images', Object.keys(settings.graphics).length > 0);
+  renderImages(bImg);
+
+  // Quality
+  const [dQ, bQ] = section('Mesh quality', false);
+  bQ.append(
+    num(settings, 'curveTolerance', { label: 'Curve tolerance', min: 0.001, max: 0.05, step: 0.001, unit: 'mm', onChange,
+      hint: 'Max distance between true glyph curves and the mesh. Smaller = smoother, more triangles.' }),
+    num(settings, 'sphereDetail', { label: 'Edge detail', min: 2, max: 16, step: 1, unit: 'seg', onChange,
+      hint: 'Segments across each rounded edge.' }),
+  );
+
+  // View
+  const [dV, bV] = section('View', false);
+  const color = document.createElement('input');
+  color.type = 'color'; color.value = settings.color;
+  color.oninput = () => { settings.color = color.value; viewer.setColor(color.value); save(); };
+  const ink = document.createElement('input');
+  ink.type = 'color'; ink.value = settings.ink || '#1f2a44';
+  ink.oninput = () => { settings.ink = ink.value; viewer.setInk(ink.value); save(); };
+  bV.append(
+    field('Die color', color),
+    field('Number color (preview only)', ink),
+    check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(lastResult?.overlays, settings.showOverlay); save(); } }),
+    check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } }),
+  );
+
+  root.append(dDie, dTxt, dLay, dFace, dImg, dQ, dV);
+  renderFaceChips();
+  renderFaceEditor();
+}
+
+function renderFaceChips() {
+  const el = $('#faceChips');
+  if (!el || !lastTexts.length) return;
+  el.innerHTML = '';
+  lastTexts.forEach((t, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = lastContents[i]?.graphic ? '🖼' : (settings.type === 'd4' && settings.d4Style === 'vertex' ? `F${i + 1}` : t);
+    b.title = `Face ${i + 1}`;
+    if (i === selectedFace) b.classList.add('on');
+    if (settings.faceOverrides[i]) b.classList.add('edited');
+    b.onclick = () => selectFace(i);
+    el.appendChild(b);
+  });
+}
+
+function selectFace(idx) {
+  selectedFace = idx;
+  viewer.setSelected(idx);
+  renderFaceChips();
+  renderFaceEditor();
+  const imgBody = document.querySelector('#imageUpload')?.closest('.body');
+  if (imgBody) renderImages(imgBody);
+}
+
+function renderFaceEditor() {
+  const el = $('#faceEditor');
+  if (!el) return;
+  el.innerHTML = '';
+  if (selectedFace == null) return;
+  const i = selectedFace;
+  const ov = settings.faceOverrides[i] ? { ...settings.faceOverrides[i] } : {};
+  const commit = () => {
+    const clean = Object.fromEntries(Object.entries(ov).filter(([, v]) => v !== undefined));
+    if (Object.keys(clean).length) settings.faceOverrides[i] = clean;
+    else delete settings.faceOverrides[i];
+    rebuild();
+  };
+  const head = document.createElement('div');
+  head.className = 'face-head';
+  head.innerHTML = `<strong>Face ${i + 1}</strong>`;
+  const close = document.createElement('button');
+  close.type = 'button'; close.className = 'link'; close.textContent = 'Done';
+  close.onclick = () => selectFace(null);
+  head.appendChild(close);
+  el.appendChild(head);
+
+  const gIds = Object.keys(settings.graphics);
+  const content = { kind: ov.graphic && settings.graphics[ov.graphic] ? 'image' : 'text' };
+  if (gIds.length) {
+    el.appendChild(seg(content, 'kind', [['text', 'Text'], ['image', 'Image']], {
+      label: 'Content',
+      onChange: () => {
+        ov.graphic = content.kind === 'image' ? (ov.graphic && settings.graphics[ov.graphic] ? ov.graphic : gIds[0]) : undefined;
+        commit(); renderFaceEditor();
+      },
+    }));
+  }
+  if (content.kind === 'image') {
+    const g = { id: ov.graphic };
+    el.appendChild(select(g, 'id', gIds.map((id) => [id, settings.graphics[id].name]), {
+      label: 'Image', onChange: () => { ov.graphic = g.id; commit(); },
+    }));
+  } else {
+    if (!(settings.type === 'd4' && settings.d4Style === 'vertex')) {
+      const t = document.createElement('input');
+      t.type = 'text'; t.value = ov.text ?? lastTexts[i] ?? '';
+      t.oninput = () => { ov.text = t.value; commit(); };
+      el.appendChild(field('Text', t, 'Any characters from the font. Leave empty for a blank face.'));
+    }
+    const m = { mark: ov.mark ?? 'auto' };
+    el.appendChild(select(m, 'mark', [['auto', 'Automatic'], ['none', 'None'], ['underline', 'Underline'], ['dot', 'Dot']], {
+      label: 'Marker', onChange: () => { ov.mark = m.mark === 'auto' ? undefined : m.mark; commit(); },
+    }));
+  }
+
+  // Placement for this face. Only settings that differ from the global
+  // placement are stored, so later global changes still flow through.
+  const layoutKeys = Object.keys(DEFAULT_LAYOUT);
+  const L = {};
+  layoutKeys.forEach((k) => { L[k] = ov[k] ?? settings.layout[k]; });
+  const diffCount = layoutKeys.filter((k) => k in ov).length;
+  const ph = document.createElement('div');
+  ph.className = 'face-head';
+  ph.innerHTML = `<span class="lbl">Placement for this face${diffCount ? ` · <b>${diffCount} custom</b>` : ' · same as global'}</span>`;
+  if (diffCount) {
+    const rs = document.createElement('button');
+    rs.type = 'button'; rs.className = 'link'; rs.textContent = 'Use global';
+    rs.onclick = () => { layoutKeys.forEach((k) => delete ov[k]); commit(); renderFaceEditor(); };
+    ph.appendChild(rs);
+  }
+  el.appendChild(ph);
+  const sub = document.createElement('div');
+  sub.className = 'sub';
+  layoutControls(L, () => {
+    for (const k of layoutKeys) {
+      if (L[k] !== settings.layout[k]) ov[k] = L[k];
+      else delete ov[k];
+    }
+    commit();
+    const n = layoutKeys.filter((k) => k in ov).length;
+    ph.querySelector('.lbl').innerHTML = `Placement for this face${n ? ` · <b>${n} custom</b>` : ' · same as global'}`;
+  }, sub);
+  el.appendChild(sub);
+}
+
+// --------------------------------------------------------------- images ----
+function renderImages(body) {
+  body.innerHTML = '';
+  const up = document.createElement('input');
+  up.type = 'file'; up.accept = 'image/png,image/jpeg,image/svg+xml,image/webp,image/gif,.svg'; up.id = 'imageUpload';
+  up.onchange = async () => {
+    const file = up.files[0];
+    if (!file) return;
+    up.value = '';
+    try {
+      const src = await readAsDataURL(file);
+      const id = `img${Date.now().toString(36)}`;
+      const opts = { ...DEFAULT_TRACE };
+      setStatus('busy', `Tracing ${file.name}…`);
+      const t = await traceImage(src, opts);
+      if (!t.contours.length) throw new Error('nothing to trace: try another source mode or threshold');
+      imageSources[id] = { src, opts };
+      saveImages();
+      settings.graphics[id] = { name: file.name.replace(/\.[^.]+$/, ''), contours: t.contours, aspect: t.aspect, pointCount: t.pointCount };
+      // Put it on the selected face right away, if any.
+      if (selectedFace != null) {
+        settings.faceOverrides[selectedFace] = { ...(settings.faceOverrides[selectedFace] || {}), graphic: id };
+      }
+      buildPanel(); rebuild();
+    } catch (err) { setStatus('err', `Image import failed: ${err.message}`); }
+  };
+  const lbl = document.createElement('label');
+  lbl.className = 'upload';
+  lbl.textContent = 'Import image (SVG, PNG, JPG)';
+  lbl.appendChild(up);
+  const hint = document.createElement('p');
+  hint.className = 'muted';
+  hint.textContent = 'Images are traced to smooth vector outlines. Logos with transparency or high contrast work best. Assign one to a face from the face editor.';
+  body.append(lbl, hint);
+
+  for (const [id, g] of Object.entries(settings.graphics)) {
+    const card = document.createElement('div');
+    card.className = 'img-card';
+    const cv = document.createElement('canvas');
+    cv.width = 240; cv.height = 140; cv.className = 'img-preview';
+    const head = document.createElement('div');
+    head.className = 'face-head';
+    const usedOn = Object.entries(settings.faceOverrides).filter(([, o]) => o.graphic === id).map(([f]) => +f + 1);
+    head.innerHTML = `<strong>${escapeHtml(g.name)}</strong><span class="muted small">${g.pointCount} pts${usedOn.length ? ` · face ${usedOn.join(', ')}` : ''}</span>`;
+    card.append(head, cv);
+    requestAnimationFrame(() => drawPreview(cv, g.contours, g.aspect));
+
+    const srcInfo = imageSources[id];
+    if (srcInfo) {
+      const o = srcInfo.opts;
+      let tracing = 0;
+      const retrace = () => {
+        clearTimeout(tracing);
+        tracing = setTimeout(async () => {
+          saveImages();
+          const t = await traceImage(srcInfo.src, o);
+          Object.assign(g, { contours: t.contours, aspect: t.aspect, pointCount: t.pointCount });
+          drawPreview(cv, g.contours, g.aspect);
+          head.querySelector('.small').textContent = `${g.pointCount} pts${usedOn.length ? ` · face ${usedOn.join(', ')}` : ''}`;
+          if (t.contours.length) rebuild();
+        }, 120);
+      };
+      card.append(
+        select(o, 'source', [['auto', 'Automatic'], ['dark', 'Dark areas'], ['light', 'Light areas'], ['alpha', 'Opaque areas (alpha)']], {
+          label: 'Use', onChange: retrace }),
+        num(o, 'threshold', { label: 'Threshold', min: 0.05, max: 0.95, step: 0.01, unit: '', onChange: retrace }),
+        num(o, 'smooth', { label: 'Smoothing', min: 0, max: 6, step: 0.5, unit: 'px', onChange: retrace,
+          hint: 'Blurs before tracing: removes pixel staircases and noise, rounds tiny corners.' }),
+        num(o, 'detail', { label: 'Simplify', min: 0.05, max: 2, step: 0.05, unit: 'px', onChange: retrace,
+          hint: 'Max deviation when removing points. Lower keeps more detail.' }),
+        num(o, 'minArea', { label: 'Remove specks under', min: 0, max: 200, step: 1, unit: 'px²', onChange: retrace }),
+      );
+    } else {
+      const p = document.createElement('p');
+      p.className = 'muted small';
+      p.textContent = 'Source image not stored (too large for browser storage); re-import to adjust tracing.';
+      card.append(p);
+    }
+    const row = document.createElement('div');
+    row.className = 'row';
+    const put = document.createElement('button');
+    put.type = 'button'; put.className = 'link';
+    put.textContent = selectedFace != null ? `Use on face ${selectedFace + 1}` : 'Select a face to use it';
+    put.disabled = selectedFace == null;
+    put.onclick = () => {
+      settings.faceOverrides[selectedFace] = { ...(settings.faceOverrides[selectedFace] || {}), graphic: id };
+      rebuild(); renderFaceEditor(); renderImages(body);
+    };
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'link danger'; del.textContent = 'Remove';
+    del.onclick = () => {
+      delete settings.graphics[id];
+      delete imageSources[id];
+      saveImages();
+      for (const o of Object.values(settings.faceOverrides)) if (o.graphic === id) delete o.graphic;
+      buildPanel(); rebuild();
+    };
+    row.append(put, del);
+    card.append(row);
+    body.append(card);
+  }
+}
+
+// ---------------------------------------------------------------- fonts ----
+async function loadFont(key) {
+  if (fontBuffers.has(key)) return;
+  const f = BUILTIN_FONTS.find((x) => x.key === key);
+  if (!f) { settings.fontKey = BUILTIN_FONTS[0].key; return loadFont(settings.fontKey); }
+  const res = await fetch(f.url);
+  fontBuffers.set(key, await res.arrayBuffer());
+}
+
+// --------------------------------------------------------------- export ----
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const baseName = () => `${settings.type}-${settings.size}mm`;
+$('#exportStl').onclick = () => lastResult && download(toSTL(lastResult.positions, lastResult.indices), `${baseName()}.stl`);
+$('#export3mf').onclick = () => lastResult && download(to3MF(lastResult.positions, lastResult.indices, baseName()), `${baseName()}.3mf`);
+$('#resetAll').onclick = () => {
+  const keep = { fontKey: settings.fontKey, color: settings.color, ink: settings.ink, showOverlay: settings.showOverlay, showWire: settings.showWire, graphics: settings.graphics };
+  settings = { ...structuredClone(DEFAULT_SETTINGS), ...keep };
+  selectFace(null);
+  buildPanel(); rebuild();
+};
+
+// ----------------------------------------------------------------- boot ----
+if (!settings.fontKey.startsWith('custom:') || !fontBuffers.has(settings.fontKey)) {
+  if (settings.fontKey.startsWith('custom:')) settings.fontKey = BUILTIN_FONTS[0].key;
+}
+buildPanel();
+loadFont(settings.fontKey).then(requestBuild).catch((e) => setStatus('err', `Font load failed: ${e.message}`));
+window.__dicemaster = { get settings() { return settings; }, rebuild, selectFace, viewer, get result() { return lastResult; } };

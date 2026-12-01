@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DiceMaster</title>
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <header>
+        <h1>DiceMaster</h1>
+        <p class="muted">Printable dice with precise character layout</p>
+      </header>
+      <div id="controls"></div>
+      <ul id="warnings" class="warnings"></ul>
+      <div class="actions">
+        <button type="button" id="export3mf" class="primary">Export 3MF</button>
+        <button type="button" id="exportStl">Export STL</button>
+        <button type="button" id="resetAll" class="link">Reset settings</button>
+      </div>
+    </aside>
+    <main class="stage">
+      <div id="view"></div>
+      <div id="status" class="status busy">Loading…</div>
+      <div class="legend"><span class="sw blue"></span>allowed area (face minus margin) <span class="sw red"></span>label bounds</div>
+    </main>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
