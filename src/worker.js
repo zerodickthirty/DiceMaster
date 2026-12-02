@@ -72,19 +72,24 @@ const yieldToQueue = () => new Promise((r) => setTimeout(r, 0));
 self.onmessage = async (e) => {
   // jobs: every die in the set (used for matching sizes); build: ids to
   // actually build (defaults to all).
-  const { id, jobs, build: buildIds, fontKey, fontBuffer, matchSet } = e.data;
+  // Each job names its font (dice can override the set's font); buffers
+  // arrive once per font.
+  const { id, jobs, build: buildIds, fontBuffers: incoming = {}, matchSet } = e.data;
   latest = Math.max(latest, id);
   try {
     const wasm = await getWasm();
-    if (fontBuffer && !fonts.has(fontKey)) fonts.set(fontKey, parse(fontBuffer));
-    const font = fonts.get(fontKey);
-    if (!font) throw new Error('Font not loaded');
+    for (const [k, buf] of Object.entries(incoming)) if (!fonts.has(k)) fonts.set(k, parse(buf));
+    const fontOf = (job) => {
+      const f = fonts.get(job.fontKey);
+      if (!f) throw new Error('Font not loaded');
+      return f;
+    };
 
     // Matching character height across a set: plan every die first (cheap,
     // no CSG) and cap all of them at the smallest uniform height.
     let setScale = 0;
     if (matchSet && jobs.length > 1) {
-      const bases = jobs.map((j) => planLabels({ ...j.settings, setScale: 0 }, font).uniformBase).filter((b) => b > 0);
+      const bases = jobs.map((j) => planLabels({ ...j.settings, setScale: 0 }, fontOf(j)).uniformBase).filter((b) => b > 0);
       if (bases.length) setScale = Math.min(...bases);
     }
     const toBuild = buildIds ? buildIds.map((d) => jobs.find((j) => j.dieId === d)).filter(Boolean) : jobs;
@@ -92,11 +97,11 @@ self.onmessage = async (e) => {
       await yieldToQueue();
       if (id < latest) return; // superseded
       const settings = { ...job.settings, setScale };
-      const key = `${fontKey}|${JSON.stringify(settings)}`;
+      const key = `${job.fontKey}|${JSON.stringify(settings)}`;
       let res = cache.get(key);
       const cached = !!res;
       if (!res) {
-        res = build(wasm, settings, font);
+        res = build(wasm, settings, fontOf(job));
         cache.set(key, res);
         if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
       } else {

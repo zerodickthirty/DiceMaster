@@ -30,18 +30,20 @@ const BUILTIN_FONTS = [
 // edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'labels', 'faceOverrides'];
-const UI_KEYS = ['fontKey', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'labels', 'faceOverrides', 'overrides'];
+// Shared settings a single die may override ("This Die" editing scope).
+const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'edges', 'rounding'];
+const UI_KEYS = ['fontKey', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, labels: null, faceOverrides: {} });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, labels: null, faceOverrides: {}, overrides: {} });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
   Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', showOverlay: true, showWire: false,
-    viewMode: 'single', matchSet: false, projectName: 'My dice set', autoLookAtFace: true });
+    viewMode: 'single', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set' });
   s.dice = STANDARD_SET.map(makeDie);
   s.activeDie = s.dice[s.dice.length - 1].id; // d20
   Object.assign(s, pick(s.dice[s.dice.length - 1], DIE_KEYS));
@@ -84,7 +86,7 @@ const save = () => {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -159,12 +161,24 @@ function dieName(d) {
   return same.length > 1 ? `${base} #${same.indexOf(d) + 1}` : base;
 }
 
-/** Settings the worker needs for one die: shared settings + that die's own. */
+/** A die's overrides of the shared settings (may be empty). */
+const overridesOf = (entry) => (entry.id === settings.activeDie ? settings.overrides : entry.overrides) || {};
+
+/** The font a die uses: its own override or the set's. */
+const fontKeyOf = (entry) => overridesOf(entry).fontKey || settings.fontKey;
+
+/**
+ * Settings the worker needs for one die: shared settings, then the die's
+ * own fields, then its overrides of shared settings.
+ */
 function dieSettings(entry) {
   const shared = { ...settings };
   for (const k of [...UI_KEYS, ...DIE_KEYS]) delete shared[k];
   const own = entry.id === settings.activeDie ? pick(settings, DIE_KEYS) : pick(entry, DIE_KEYS);
-  return { ...shared, ...own, faceOverrides: own.faceOverrides || {} };
+  const ov = own.overrides || {};
+  const { layout: ovLayout, fontKey: _f, ...ovRest } = ov;
+  delete own.overrides;
+  return { ...shared, ...ovRest, ...own, layout: { ...shared.layout, ...(ovLayout || {}) }, faceOverrides: own.faceOverrides || {} };
 }
 
 // --------------------------------------------------------------- worker ----
@@ -180,19 +194,27 @@ const doneWaiters = new Map(); // request id -> resolve
  * across the set" can plan with the whole set either way.
  */
 function requestBuild({ all = false } = {}) {
-  const buf = fontBuffers.get(settings.fontKey);
-  if (!buf) return Promise.resolve(false);
   syncActive();
+  // Every font in use must be loaded first (dice can use their own font).
+  const keys = [...new Set(settings.dice.map(fontKeyOf))];
+  const missing = keys.filter((k) => !fontBuffers.has(k));
+  if (missing.length) {
+    Promise.all(missing.map((k) => loadFont(k).catch(() => null))).then(() => {
+      if (keys.every((k) => fontBuffers.has(k))) requestBuild({ all });
+      else setStatus('err', 'A font used by one of the dice is not available in this browser; pick another font for it.');
+    });
+    return Promise.resolve(false);
+  }
   const id = ++reqId;
-  const jobs = settings.dice.map((d) => ({ dieId: d.id, settings: dieSettings(d) }));
+  const jobs = settings.dice.map((d) => ({ dieId: d.id, fontKey: fontKeyOf(d), settings: dieSettings(d) }));
   const buildAll = all || settings.viewMode === 'set';
   // Active die first, so the one being edited appears first.
   const build = buildAll
     ? [settings.activeDie, ...settings.dice.map((d) => d.id).filter((x) => x !== settings.activeDie)]
     : [settings.activeDie];
   setStatus('busy', buildAll && settings.dice.length > 1 ? `Building ${settings.dice.length} dice…` : 'Building…');
-  const msg = { id, jobs, build, fontKey: settings.fontKey, matchSet: settings.matchSet };
-  if (!sentFonts.has(settings.fontKey)) { msg.fontBuffer = buf.slice(0); sentFonts.add(settings.fontKey); }
+  const msg = { id, jobs, build, fontBuffers: {}, matchSet: settings.matchSet };
+  for (const k of keys) if (!sentFonts.has(k)) { msg.fontBuffers[k] = fontBuffers.get(k).slice(0); sentFonts.add(k); }
   worker.postMessage(msg);
   return new Promise((resolve) => doneWaiters.set(id, resolve));
 }
@@ -331,9 +353,11 @@ const slug = (t) => (t || 'dice-set').toLowerCase().replace(/[^a-z0-9]+/g, '-').
 function saveProject() {
   syncActive();
   const fonts = [];
-  if (!BUILTIN_FONTS.some((f) => f.key === settings.fontKey) && fontBuffers.has(settings.fontKey)) {
-    const meta = customFonts.find((f) => f.key === settings.fontKey);
-    fonts.push({ key: settings.fontKey, name: meta?.name || settings.fontKey, data: b64.encode(fontBuffers.get(settings.fontKey)) });
+  // Embed every non-built-in font in use: the set's and any die's own.
+  for (const key of new Set([settings.fontKey, ...settings.dice.map(fontKeyOf)])) {
+    if (BUILTIN_FONTS.some((f) => f.key === key) || !fontBuffers.has(key)) continue;
+    const meta = customFonts.find((f) => f.key === key);
+    fonts.push({ key, name: meta?.name || key, data: b64.encode(fontBuffers.get(key)) });
   }
   const used = new Set(Object.keys(settings.graphics));
   const images = Object.fromEntries(Object.entries(imageSources).filter(([id]) => used.has(id)));
@@ -440,6 +464,22 @@ function field(label, input, hint) {
   wrap.appendChild(input);
   return wrap;
 }
+/** Tag a control with the setting it edits (used to mark per-die overrides). */
+function keyed(el, key) { el.dataset.key = key; return el; }
+
+/**
+ * Binding target for "This Die" editing: reads show the die's override if it
+ * has one, otherwise the shared value; writes to override-able keys go to the
+ * die's overrides, anything else to the shared object.
+ */
+function scoped(shared, ov, keys = null) {
+  return new Proxy({}, {
+    get: (_, k) => (k in ov ? ov[k] : shared[k]),
+    set: (_, k, v) => { if (!keys || keys.includes(k)) ov[k] = v; else shared[k] = v; return true; },
+    has: (_, k) => k in ov || k in shared,
+  });
+}
+
 function num(obj, key, { min, max, step, unit = '', onChange, id, hint, label }) {
   const box = document.createElement('div');
   box.className = 'num';
@@ -460,7 +500,7 @@ function num(obj, key, { min, max, step, unit = '', onChange, id, hint, label })
   r.oninput = () => set(r.value, r);
   n.onchange = () => set(n.value, n);
   box.append(r, n, u);
-  return field(label, box, hint);
+  return keyed(field(label, box, hint), key);
 }
 function select(obj, key, options, { onChange, label, hint }) {
   const s = document.createElement('select');
@@ -471,7 +511,7 @@ function select(obj, key, options, { onChange, label, hint }) {
   }
   s.value = obj[key];
   s.onchange = () => { obj[key] = s.value; onChange(); };
-  return field(label, s, hint);
+  return keyed(field(label, s, hint), key);
 }
 function seg(obj, key, options, { onChange, label, hint }) {
   const box = document.createElement('div');
@@ -487,7 +527,7 @@ function seg(obj, key, options, { onChange, label, hint }) {
     };
     box.appendChild(b);
   }
-  return field(label, box, hint);
+  return keyed(field(label, box, hint), key);
 }
 function check(obj, key, { onChange, label, hint }) {
   const c = document.createElement('input');
@@ -495,7 +535,7 @@ function check(obj, key, { onChange, label, hint }) {
   c.onchange = () => { obj[key] = c.checked; onChange(); };
   const f = field(label, c, hint);
   f.classList.add('check');
-  return f;
+  return keyed(f, key);
 }
 function compass(obj, key, { onChange, label, hint }) {
   const grid = document.createElement('div');
@@ -519,7 +559,7 @@ function compass(obj, key, { onChange, label, hint }) {
     }
     grid.appendChild(b);
   }
-  return field(label, grid, hint);
+  return keyed(field(label, grid, hint), key);
 }
 const openState = new Map();
 function section(title, open = true) {
@@ -585,14 +625,24 @@ function layoutControls(L, onChange, el) {
   }));
 }
 
+let panelRefs = null;
 function buildPanel() {
   const root = $('#controls');
   root.innerHTML = '';
-  const onChange = () => rebuild();
+  // In "This Die" scope, keep the override markers current as values change.
+  const onChange = () => { rebuild(); if (settings.editScope === 'die') queueMicrotask(refreshOverrideUI); };
 
   // Dice set
   const [dSet, bSet] = section('Dice set');
   renderSet(bSet);
+
+  // Editing scope: whole set, or just this die (per-die overrides).
+  settings.overrides ||= {};
+  const ov = settings.overrides;
+  const dieScope = settings.editScope === 'die' && settings.dice.length > 1;
+  const S = dieScope ? scoped(settings, ov, OVERRIDABLE) : settings;
+  const LAY = dieScope ? scoped(settings.layout, ov.layout ||= {}) : settings.layout;
+  const scopeBar = renderScopeBar();
 
   // Die
   const [dDie, bDie] = section(`Die: ${dieName(activeEntry())}`);
@@ -610,11 +660,11 @@ function buildPanel() {
       },
     }),
     num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm', onChange }),
-    seg(settings, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded']], {
+    seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded']], {
       label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }),
   );
-  if (settings.edges !== 'sharp') {
-    const rf = num(settings, 'rounding', { label: 'Edge radius', min: 0.1, max: 4, step: 0.05, unit: 'mm', onChange,
+  if (S.edges !== 'sharp') {
+    const rf = num(S, 'rounding', { label: 'Edge radius', min: 0.1, max: 4, step: 0.05, unit: 'mm', onChange,
       hint: 'True constant-radius fillet. Type any value; the slider covers common sizes. Faces stay flat and in place, and margins are measured from where the flat ends.' });
     const hintEl = document.createElement('span');
     hintEl.className = 'muted small'; hintEl.id = 'roundingHint';
@@ -647,8 +697,8 @@ function buildPanel() {
   // Characters
   const [dTxt, bTxt] = section('Characters');
   const tagFor = (f) => (f.source === 'local' ? ' · installed' : f.source === 'saved' || f.source === 'upload' ? ' · saved' : '');
-  const fontSel = select(settings, 'fontKey', [...BUILTIN_FONTS, ...customFonts].map((f) => [f.key, `${f.name}${tagFor(f)}`]), {
-    label: 'Font', onChange: () => loadFont(settings.fontKey).then(rebuild),
+  const fontSel = select(S, 'fontKey', [...BUILTIN_FONTS, ...customFonts].map((f) => [f.key, `${f.name}${tagFor(f)}`]), {
+    label: 'Font', onChange: () => loadFont(S.fontKey).then(onChange),
   });
   const up = document.createElement('input');
   up.type = 'file'; up.accept = FONT_EXTS.map((e) => `.${e}`).join(','); up.id = 'fontUpload';
@@ -659,16 +709,16 @@ function buildPanel() {
   upLbl.appendChild(up);
   bTxt.append(
     fontSel, upLbl, facePicker(), savedFontList(), localFontPicker(),
-    seg(settings, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange }),
-    num(settings, 'depth', { label: settings.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
-    num(settings, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
+    seg(S, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange }),
+    num(S, 'depth', { label: S.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
+    num(S, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
       hint: 'Tapers the walls of engravings (narrower at the floor) or embossing (narrower at the top). The outline on the face surface stays exactly as laid out. Helps paint-fill, cleaning, and resin/mold release.' }),
-    num(settings, 'tracking', { label: 'Letter spacing', min: -0.3, max: 0.6, step: 0.01, unit: 'cap', onChange,
+    num(S, 'tracking', { label: 'Letter spacing', min: -0.3, max: 0.6, step: 0.01, unit: 'cap', onChange,
       hint: 'Extra space between characters, as a fraction of character height. Measured between glyph advances, after kerning.' }),
-    check(settings, 'kerning', { label: 'Use font kerning', onChange }),
-    num(settings, 'strokeAdjust', { label: 'Stroke weight', min: -0.3, max: 0.3, step: 0.01, unit: 'mm', onChange,
+    check(S, 'kerning', { label: 'Use font kerning', onChange }),
+    num(S, 'strokeAdjust', { label: 'Stroke weight', min: -0.3, max: 0.3, step: 0.01, unit: 'mm', onChange,
       hint: 'Grow (+) or shrink (−) glyph outlines. Helps thin fonts survive printing.' }),
-    select(settings, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
+    select(S, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
       label: '6 / 9 marker', onChange, hint: 'Added automatically to labels that read as another label upside down.' }),
   );
 
@@ -715,7 +765,7 @@ function buildPanel() {
 
   // Layout
   const [dLay, bLay] = section('Placement & scaling');
-  layoutControls(settings.layout, onChange, bLay);
+  layoutControls(LAY, onChange, bLay);
 
   // Faces
   const [dFace, bFace] = section('Faces');
@@ -756,11 +806,96 @@ function buildPanel() {
       hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
   );
 
-  root.append(dSet, dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dQ, dV);
+  root.append(dSet, ...(scopeBar ? [scopeBar] : []), dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dQ, dV);
+  panelRefs = { dieScope, bDie, bTxt, bLay };
+  refreshOverrideUI();
   $('#projectName').value = settings.projectName || '';
   renderExportButtons();
   renderFaceChips();
   renderFaceEditor();
+}
+
+const EDGE_KEYS = ['edges', 'rounding'];
+const CHAR_KEYS = OVERRIDABLE.filter((k) => !EDGE_KEYS.includes(k));
+const overrideCount = (o) => Object.keys(o || {}).filter((k) => k !== 'layout').length + Object.keys(o?.layout || {}).length;
+
+/** "Edit Settings For: Whole Set | This Die" (shown when the set has several dice). */
+function renderScopeBar() {
+  if (settings.dice.length < 2) return null;
+  const bar = document.createElement('div');
+  bar.className = 'scope-bar';
+  const n = overrideCount(settings.overrides);
+  bar.append(seg(settings, 'editScope', [['set', 'Whole Set'], ['die', `This Die (${dieName(activeEntry())})`]], {
+    label: 'Edit settings for',
+    hint: 'Whole Set: Characters, Edges and Placement changes apply to every die (except settings a die overrides). This Die: changes apply only to the selected die.',
+    onChange: () => { buildPanel(); save(); },
+  }));
+  if (settings.editScope === 'die') {
+    const p = document.createElement('p');
+    p.className = 'muted small';
+    p.textContent = n
+      ? `${dieName(activeEntry())} has its own value for ${n} setting${n > 1 ? 's' : ''} (marked •). Other dice follow the set.`
+      : `Changes now apply to ${dieName(activeEntry())} only.`;
+    bar.append(p);
+  }
+  return bar;
+}
+
+/** Re-mark overrides in the current panel (idempotent). */
+function refreshOverrideUI() {
+  if (!panelRefs) return;
+  for (const el of document.querySelectorAll('#controls .reset-set, #controls .own-note')) el.remove();
+  for (const el of document.querySelectorAll('#controls .overridden')) el.classList.remove('overridden');
+  markOverrides({ ...panelRefs, ov: settings.overrides || {} });
+  // Chip dot and scope-bar summary for the active die.
+  const n = overrideCount(settings.overrides);
+  const chip = document.querySelector('.die-chip.on strong');
+  if (chip) {
+    chip.querySelector('i.own')?.remove();
+    if (n) chip.insertAdjacentHTML('beforeend', ' <i class="own" title="Has its own settings">•</i>');
+  }
+  const note = document.querySelector('.scope-bar p');
+  if (note) {
+    note.textContent = n
+      ? `${dieName(activeEntry())} has its own value for ${n} setting${n > 1 ? 's' : ''} (marked •). Other dice follow the set.`
+      : `Changes now apply to ${dieName(activeEntry())} only.`;
+  }
+}
+
+/** Dot overridden fields; add "Reset to Set" links; note dice with their own values. */
+function markOverrides({ dieScope, ov, bDie, bTxt, bLay }) {
+  const sections = [[bDie, EDGE_KEYS, ov, (o) => EDGE_KEYS.forEach((k) => delete o[k])],
+    [bTxt, CHAR_KEYS, ov, (o) => CHAR_KEYS.forEach((k) => delete o[k])],
+    [bLay, Object.keys(DEFAULT_LAYOUT), ov.layout || {}, (o) => { delete o.layout; }]];
+  for (const [body, keys, src, clear] of sections) {
+    if (dieScope) {
+      let count = 0;
+      for (const el of body.querySelectorAll('[data-key]')) {
+        if (el.closest('#faceEditor')) continue;
+        if (keys.includes(el.dataset.key) && el.dataset.key in src && !el.classList.contains('overridden')) { el.classList.add('overridden'); count++; }
+      }
+      if (count) {
+        const reset = document.createElement('button');
+        reset.type = 'button'; reset.className = 'link reset-set';
+        reset.textContent = `Reset to Set (${count})`;
+        reset.onclick = () => { clear(ov); buildPanel(); rebuild(); };
+        body.prepend(reset);
+      }
+    } else {
+      // Whole-set editing: say which dice keep their own values here.
+      syncActive();
+      const who = settings.dice.filter((d) => {
+        const o = d.overrides || {};
+        return keys.some((k) => (src === ov ? k in o : k in (o.layout || {})));
+      }).map(dieName);
+      if (who.length) {
+        const p = document.createElement('p');
+        p.className = 'muted small own-note';
+        p.textContent = `${who.join(', ')} ${who.length > 1 ? 'have' : 'has'} its own values for some of these (switch to This Die to see).`;
+        body.prepend(p);
+      }
+    }
+  }
 }
 
 function renderSet(body) {
@@ -775,7 +910,8 @@ function renderSet(body) {
     const b = document.createElement('button');
     b.type = 'button';
     const entry = d.id === settings.activeDie ? settings : d;
-    b.innerHTML = `<strong>${escapeHtml(dieName(d))}</strong><span>${entry.size} mm</span>`;
+    const own = overrideCount(entry.overrides);
+    b.innerHTML = `<strong>${escapeHtml(dieName(d))}${own ? ' <i class="own" title="Has its own settings">•</i>' : ''}</strong><span>${entry.size} mm</span>`;
     b.title = `Edit ${dieName(d)}`;
     b.onclick = () => activateDie(d.id);
     chip.appendChild(b);
@@ -1117,14 +1253,16 @@ function renderFaceEditor() {
   // placement are stored, so later global changes still flow through.
   const layoutKeys = Object.keys(DEFAULT_LAYOUT);
   const L = {};
-  layoutKeys.forEach((k) => { L[k] = ov[k] ?? settings.layout[k]; });
+  // A face starts from its die's placement (the set's, plus any die override).
+  const baseLayout = { ...settings.layout, ...(settings.overrides?.layout || {}) };
+  layoutKeys.forEach((k) => { L[k] = ov[k] ?? baseLayout[k]; });
   const diffCount = layoutKeys.filter((k) => k in ov).length;
   const ph = document.createElement('div');
   ph.className = 'face-head';
-  ph.innerHTML = `<span class="lbl">Placement for This Face${diffCount ? ` · <b>${diffCount} custom</b>` : ' · same as global'}</span>`;
+  ph.innerHTML = `<span class="lbl">Placement for This Face${diffCount ? ` · <b>${diffCount} custom</b>` : ' · same as die'}</span>`;
   if (diffCount) {
     const rs = document.createElement('button');
-    rs.type = 'button'; rs.className = 'link'; rs.textContent = 'Use Global';
+    rs.type = 'button'; rs.className = 'link'; rs.textContent = "Use Die's Placement";
     rs.onclick = () => { layoutKeys.forEach((k) => delete ov[k]); commit(); renderFaceEditor(); };
     ph.appendChild(rs);
   }
@@ -1133,12 +1271,12 @@ function renderFaceEditor() {
   sub.className = 'sub';
   layoutControls(L, () => {
     for (const k of layoutKeys) {
-      if (L[k] !== settings.layout[k]) ov[k] = L[k];
+      if (L[k] !== baseLayout[k]) ov[k] = L[k];
       else delete ov[k];
     }
     commit();
     const n = layoutKeys.filter((k) => k in ov).length;
-    ph.querySelector('.lbl').innerHTML = `Placement for This Face${n ? ` · <b>${n} custom</b>` : ' · same as global'}`;
+    ph.querySelector('.lbl').innerHTML = `Placement for This Face${n ? ` · <b>${n} custom</b>` : ' · same as die'}`;
   }, sub);
   el.appendChild(sub);
 }
