@@ -33,6 +33,8 @@ export class Viewer {
     this.scene.add(rim);
 
     this.material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.0, vertexColors: true });
+    this.coreMaterial = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.5, metalness: 0.0 });
+    this.showCore = false;
     this.bodyColor = new THREE.Color(0xe8e4dc);
     this.inkColor = new THREE.Color(0x1f2a44);
     this.items = new Map(); // dieId -> { group, mesh, geo, wire, faces, triLabel, overlays, radius, label }
@@ -75,6 +77,17 @@ export class Viewer {
 
   // ---------------------------------------------------------------- colors --
   setColor(hex) { this.bodyColor.set(hex); for (const it of this.items.values()) this.applyColors(it); }
+  setCoreColor(hex) { this.coreMaterial.color.set(hex); }
+
+  /** X-ray: die see-through, cores visible inside. */
+  setShowCore(on) {
+    this.showCore = on;
+    this.material.transparent = on;
+    this.material.opacity = on ? 0.28 : 1;
+    this.material.depthWrite = !on;
+    this.material.needsUpdate = true;
+    for (const it of this.items.values()) if (it.coreMesh) it.coreMesh.visible = on;
+  }
   setInk(hex) { this.inkColor.set(hex); for (const it of this.items.values()) this.applyColors(it); }
 
   applyColors(it) {
@@ -92,7 +105,7 @@ export class Viewer {
 
   // ----------------------------------------------------------------- dice --
   /** Add or replace one die's mesh. */
-  setDie(dieId, { positions, indices, triLabel, faces, overlays }, name) {
+  setDie(dieId, { positions, indices, triLabel, faces, overlays, core }, name) {
     let it = this.items.get(dieId);
     if (!it) {
       it = { group: new THREE.Group() };
@@ -116,6 +129,17 @@ export class Viewer {
     it.triLabel = triLabel;
     it.overlays = overlays;
     this.applyColors(it);
+    // Blank core, drawn inside the die when X-ray view is on.
+    if (it.coreMesh) { it.group.remove(it.coreMesh); it.coreMesh.geometry.dispose(); it.coreMesh = null; }
+    if (core?.positions?.length) {
+      const cg = new THREE.BufferGeometry();
+      cg.setAttribute('position', new THREE.BufferAttribute(core.positions, 3));
+      cg.setIndex(new THREE.BufferAttribute(core.indices, 1));
+      it.coreMesh = new THREE.Mesh(toCreasedNormals(cg, Math.PI / 7), this.coreMaterial);
+      cg.dispose();
+      it.coreMesh.visible = this.showCore;
+      it.group.add(it.coreMesh);
+    }
     this.updateWire(it);
     this.setName(it, name);
     this.layout();

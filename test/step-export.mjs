@@ -30,6 +30,18 @@ for (const [type, extra] of cases) {
   manifest.push({ file: `${name}.step`, volume: r.stats.volume, triangles: r.stats.triangles, faces: faceCount, ms: Math.round(ms), kb: Math.round(text.length / 1024), solids: 1 });
   meshes.push({ name, positions: r.positions, indices: r.indices, volume: r.stats.volume });
 }
+// Hollow dice with blank cores: the shell alone (CAD must see the cavity),
+// and shell + core together.
+for (const [type, size] of [['d20', 20], ['d100', 45], ['d4crystal', 14]]) {
+  const s = { ...structuredClone(DEFAULT_SETTINGS), type, size, core: { enabled: true, offset: 0.6, clearance: 0.1 } };
+  const r = buildDieMesh(wasm, s, font);
+  const shell = { name: `${type}-shell`, positions: r.positions, indices: r.indices };
+  const core = { name: `${type}-core`, positions: r.core.positions, indices: r.core.indices };
+  writeFileSync(`${out}/${type}-shell.step`, toSTEPText([shell], { name: `${type}-shell` }).text);
+  manifest.push({ file: `${type}-shell.step`, volume: r.stats.volume, solids: 1 });
+  writeFileSync(`${out}/${type}-with-core.step`, toSTEPText([shell, core], { name: `${type}-with-core` }).text);
+  manifest.push({ file: `${type}-with-core.step`, volume: r.stats.volume + r.core.volume, solids: 2 });
+}
 // Whole set in one file, laid out flat.
 const set = plateLayout(meshes.slice(0, 7));
 const { text } = toSTEPText(set, { name: 'set' });

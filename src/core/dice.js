@@ -152,7 +152,7 @@ export const DICE = {
  * plane clipped by every other plane. Vertices are shared between faces, so
  * faces carry indices into one vertex list.
  */
-function facesFromPlanes(planes) {
+export function facesFromPlanes(planes) {
   const verts = [];
   const d = Math.max(...planes.map((p) => p.d));
   const tol = 1e-7 * d;
@@ -201,7 +201,7 @@ function facesFromPlanes(planes) {
 }
 
 /** Vertices with the outward normals of the faces meeting at each. */
-function vertexNormals(verts, faces) {
+export function vertexNormals(verts, faces) {
   return verts.map((p, i) => ({ center: p, normals: faces.filter((f) => f.ids.includes(i)).map((f) => f.normal) }))
     .filter((v) => v.normals.length >= 3);
 }
@@ -453,4 +453,20 @@ export function spindownOrder(faces) {
  */
 export function d4VertexLabels(die) {
   return die.faces.map((f) => f.vertIdx.map((vi) => String(vi + 1)));
+}
+
+/**
+ * The die shrunk inward by t (every face plane moved in by t), with edges
+ * rounded by radius r. This is the exact inward offset of a die whose own
+ * edge radius is r + t, so a core made this way keeps the same distance t
+ * from the outside everywhere, edges included.
+ * Returns { verts } (sharp) or { roundCenters } (rounded), plus r.
+ */
+export function shrunkSolid(die, t, r = 0) {
+  const planes = die.faces.map((f) => ({ n: f.normal, d: v3.dot(f.normal, f.origin) - t }));
+  if (r > 1e-6) {
+    const inner = facesFromPlanes(planes.map((p) => ({ n: p.n, d: p.d - r })));
+    return { roundCenters: vertexNormals(inner.verts, inner.faces), r };
+  }
+  return { verts: facesFromPlanes(planes).verts, r: 0 };
 }

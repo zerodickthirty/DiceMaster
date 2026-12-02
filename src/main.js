@@ -31,7 +31,7 @@ const BUILTIN_FONTS = [
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'labels', 'faceOverrides'];
-const UI_KEYS = ['fontKey', 'color', 'ink', 'showOverlay', 'showWire', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['fontKey', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -54,6 +54,7 @@ function normalize(s) {
   const out = { ...base, ...s, layout: { ...DEFAULT_LAYOUT, ...(s.layout || {}) } };
   out.graphics ||= {};
   out.glyphs ||= {};
+  out.core = { ...DEFAULT_SETTINGS.core, ...(s.core || {}) };
   out.faceOverrides ||= {};
   if (!Array.isArray(out.dice) || !out.dice.length) {
     out.dice = [{ id: newId(), ...pick(out, DIE_KEYS) }];
@@ -173,11 +174,12 @@ worker.onerror = (e) => setStatus('err', e.message || 'Worker failed');
 function showStatus() {
   const r = results.get(settings.activeDie);
   if (!r) return;
-  const good = (x) => x.stats.status === 'NoError' && x.stats.genus === 0;
+  // A die hollowed for a core has two surfaces (outside + cavity): genus −1.
+  const good = (x) => x.stats.status === 'NoError' && x.stats.genus === (x.stats.hollow ? -1 : 0);
   const sizes = r.labels.map((l) => l.scale).filter((x) => x > 0);
   const hmin = Math.min(...sizes), hmax = Math.max(...sizes);
   const hTxt = sizes.length ? (Math.abs(hmax - hmin) < 0.005 ? `${hmin.toFixed(2)} mm` : `${hmin.toFixed(2)}–${hmax.toFixed(2)} mm`) : '—';
-  let txt = `${dieName(activeEntry())}: ${good(r) ? 'watertight manifold' : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
+  let txt = `${dieName(activeEntry())}: ${good(r) ? (r.core ? 'watertight, hollow + core' : 'watertight manifold') : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
     `${r.stats.triangles.toLocaleString()} tris · char height ${hTxt}${r.stats.cached ? '' : ` · ${r.stats.ms.toFixed(0)} ms`}`;
   let ok = good(r);
   if (settings.viewMode === 'set' && settings.dice.length > 1) {
@@ -360,6 +362,8 @@ viewer.setColor(settings.color);
 viewer.setInk(settings.ink || '#1f2a44');
 viewer.setWireframe(settings.showWire);
 viewer.setOverlays(settings.showOverlay);
+viewer.setCoreColor(settings.coreColor || '#d9a441');
+viewer.setShowCore(!!(settings.showCore && settings.core?.enabled));
 viewer.setOrder(settings.dice.map((d) => d.id));
 viewer.setActive(settings.activeDie);
 viewer.setMode(settings.viewMode);
@@ -602,6 +606,32 @@ function buildPanel() {
       label: '6 / 9 marker', onChange, hint: 'Added automatically to labels that read as another label upside down.' }),
   );
 
+  // Blank cores
+  const [dCore, bCore] = section('Blank cores', !!settings.core.enabled);
+  const coreChanged = () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); rebuild(); };
+  bCore.append(check(settings.core, 'enabled', {
+    label: 'Make a blank core inside every die',
+    hint: 'Each numbered die is hollowed out and a blank core of the same shape fills it. Print them together in two colours/materials, or separately and assemble.',
+    onChange: () => { if (settings.core.enabled) settings.showCore ??= true; buildPanel(); coreChanged(); },
+  }));
+  if (settings.core.enabled) {
+    const coreColor = document.createElement('input');
+    coreColor.type = 'color'; coreColor.value = settings.coreColor || '#d9a441';
+    coreColor.oninput = () => { settings.coreColor = coreColor.value; viewer.setCoreColor(coreColor.value); save(); };
+    bCore.append(
+      num(settings.core, 'offset', { label: 'Offset from number backs', min: 0.2, max: 5, step: 0.05, unit: 'mm', onChange: coreChanged,
+        hint: 'Distance from the bottom of the engraved numbers (or from the surface under embossed numbers) to the core. This is the thinnest wall of the numbered die.' }),
+      num(settings.core, 'clearance', { label: 'Fit clearance', min: 0, max: 0.6, step: 0.01, unit: 'mm', onChange: coreChanged,
+        hint: '0 for printing die and core together (multi-material). Add a small gap, e.g. 0.1–0.2 mm, if you print them separately and assemble.' }),
+      check(settings, 'showCore', { label: 'X-ray preview (see core inside)', onChange: () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); save(); } }),
+      field('Core color (preview only)', coreColor),
+    );
+    const note = document.createElement('p');
+    note.className = 'muted small';
+    note.textContent = 'Exports include the cores: 3MF places each core inside its die as a separate part (assign a second filament in your slicer); STL and STEP add core files/solids.';
+    bCore.append(note);
+  }
+
   // Layout
   const [dLay, bLay] = section('Placement & scaling');
   layoutControls(settings.layout, onChange, bLay);
@@ -643,7 +673,7 @@ function buildPanel() {
     check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } }),
   );
 
-  root.append(dSet, dDie, dTxt, dLay, dFace, dGly, dImg, dQ, dV);
+  root.append(dSet, dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dQ, dV);
   $('#projectName').value = settings.projectName || '';
   renderExportButtons();
   renderFaceChips();
@@ -1152,8 +1182,20 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const baseName = () => `${slug(settings.projectName)}-${dieName(activeEntry()).replace(/%/g, 'Pct').replace(/[^a-z0-9]+/gi, '')}-${settings.size}mm`;
-$('#exportStl').onclick = () => lastResult && download(toSTL(lastResult.positions, lastResult.indices), `${baseName()}.stl`);
-$('#export3mf').onclick = () => lastResult && download(to3MF(lastResult.positions, lastResult.indices, baseName()), `${baseName()}.3mf`);
+/** The current die's parts: the (possibly hollow) die, plus its core if any. */
+function dieParts(r, name) {
+  const parts = [{ name, positions: r.positions, indices: r.indices }];
+  if (r.core) parts.push({ name: `${name}-core`, positions: r.core.positions, indices: r.core.indices });
+  return parts;
+}
+$('#exportStl').onclick = async () => {
+  if (!lastResult) return;
+  const parts = dieParts(lastResult, baseName());
+  if (parts.length === 1) download(toSTL(parts[0].positions, parts[0].indices), `${baseName()}.stl`);
+  else download(await stlZip(parts), `${baseName()}-stl.zip`);
+};
+// 3MF: die and core stay in place as separate parts (multi-material ready).
+$('#export3mf').onclick = () => lastResult && download(to3MFMulti(dieParts(lastResult, baseName()).map((p) => ({ ...p, offset: [0, 0, 0] }))), `${baseName()}.3mf`);
 
 /** Build anything not yet built, then hand back every die's mesh. */
 async function setMeshes() {
@@ -1164,19 +1206,27 @@ async function setMeshes() {
   }
   return settings.dice.map((d) => ({ name: `${dieName(d).replace(/%/g, 'Pct')}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9-]+/gi, ''), ...results.get(d.id) }));
 }
+/** Set laid out on a plate; each core sits inside its die. */
+async function setParts() {
+  const dice = plateLayout(await setMeshes());
+  return dice.flatMap((d) => [
+    { name: d.name, positions: d.positions, indices: d.indices, offset: d.offset },
+    ...(d.core ? [{ name: `${d.name}-core`, positions: d.core.positions, indices: d.core.indices, offset: d.offset }] : []),
+  ]);
+}
 /** STEP is written on the main thread; give the status a frame to paint first. */
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 $('#exportStep').onclick = async () => {
   if (!lastResult) return;
   setStatus('busy', 'Writing STEP…');
   await nextFrame();
-  download(toSTEP([{ name: baseName(), positions: lastResult.positions, indices: lastResult.indices }], { name: baseName() }), `${baseName()}.step`);
+  download(toSTEP(dieParts(lastResult, baseName()), { name: baseName() }), `${baseName()}.step`);
   showStatus();
 };
 $('#exportSetStep').onclick = async () => {
   try {
-    const objs = plateLayout(await setMeshes());
-    setStatus('busy', `Writing STEP for ${objs.length} dice…`);
+    const objs = await setParts();
+    setStatus('busy', `Writing STEP for ${objs.length} parts…`);
     await nextFrame();
     download(toSTEP(objs, { name: `${slug(settings.projectName)}-set` }), `${slug(settings.projectName)}-set.step`);
     showStatus();
@@ -1184,14 +1234,14 @@ $('#exportSetStep').onclick = async () => {
 };
 $('#exportSet3mf').onclick = async () => {
   try {
-    const objs = plateLayout(await setMeshes());
-    download(to3MFMulti(objs), `${slug(settings.projectName)}-set.3mf`);
+    download(to3MFMulti(await setParts()), `${slug(settings.projectName)}-set.3mf`);
     showStatus();
   } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
 };
 $('#exportSetStl').onclick = async () => {
   try {
-    download(await stlZip(await setMeshes()), `${slug(settings.projectName)}-set-stl.zip`);
+    const parts = (await setMeshes()).flatMap((d) => [d, ...(d.core ? [{ name: `${d.name}-core`, positions: d.core.positions, indices: d.core.indices }] : [])]);
+    download(await stlZip(parts), `${slug(settings.projectName)}-set-stl.zip`);
     showStatus();
   } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
 };

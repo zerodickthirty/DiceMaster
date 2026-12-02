@@ -52,6 +52,19 @@ as a 3MF print plate (one part per die, laid out flat) or a ZIP of STLs.
 
 ![Whole set view and glyph table](docs/images/set-and-glyphs.png)
 
+### Blank cores (two-part dice)
+Turn on **Blank Cores** to hollow every numbered die and add a matching blank core inside it.
+This is for two-colour or multi-material printing, or for printing the parts separately and
+assembling them.
+
+- The core keeps a set **offset from the backs of the numbers**: the engraving floors, or the surface under embossed numbers. That offset is the thinnest wall of the numbered die.
+- The core's edges follow the die's rounding exactly, with the radius reduced by the inset.
+- **Fit clearance** adds a gap between core and cavity for separate printing. Use 0 for printing both together.
+- **X-ray preview** shows the core inside a see-through die.
+- 3MF places each core inside its die as a separate part, ready for a second filament. STL and STEP include the core files and solids. In STEP, the die is a proper solid with an internal cavity.
+
+![Blank core inside a D20](docs/images/blank-core.png)
+
 ### Precise character placement
 Every face has an allowed area: the flat face inset by an edge margin you choose. Labels are
 fitted to the real outlines of the characters, not font metrics, so they never cross that margin.

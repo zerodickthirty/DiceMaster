@@ -175,6 +175,38 @@ function traceLoops(tris, tri, half, find, P, N) {
   return [outer[0].l, ...withArea.filter((x) => x !== outer[0]).map((x) => x.l)];
 }
 
+/**
+ * Split a closed mesh into its connected surfaces with signed volumes. A
+ * hollow die has two: the outside (positive volume) and the cavity wall
+ * (negative volume: its normals point into the cavity).
+ */
+export function meshComponents(positions, indices) {
+  const nV = positions.length / 3;
+  const parent = new Int32Array(nV).map((_, i) => i);
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = find(indices[t]);
+    parent[find(indices[t + 1])] = a;
+    parent[find(indices[t + 2])] = a;
+  }
+  const groups = new Map();
+  for (let t = 0; t < indices.length; t += 3) {
+    const r = find(indices[t]);
+    if (!groups.has(r)) groups.set(r, []);
+    const g = groups.get(r);
+    g.push(indices[t], indices[t + 1], indices[t + 2]);
+  }
+  return [...groups.values()].map((idx) => {
+    let vol = 0;
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+      const P = positions;
+      vol += (P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c])) / 6;
+    }
+    return { indices: Uint32Array.from(idx), volume: vol };
+  });
+}
+
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
@@ -212,7 +244,6 @@ export function toSTEPText(objects, { name = 'DiceMaster', author = '' } = {}) {
   for (const obj of objects) {
     const off = obj.offset || [0, 0, 0];
     const p = obj.positions;
-    const faces = planarFaces(p, obj.indices);
     const pt = (i) => [p[i * 3] + off[0], p[i * 3 + 1] + off[1], p[i * 3 + 2] + off[2]];
     const vref = new Map();
     const vertex = (i) => {
@@ -240,6 +271,7 @@ export function toSTEPText(objects, { name = 'DiceMaster', author = '' } = {}) {
       }
       return w.add(`ORIENTED_EDGE('',*,*,${e.ref},${e.a === a ? '.T.' : '.F.'})`);
     };
+    const writeFaces = (faces) => {
     const faceRefs = [];
     for (const f of faces) {
       const bounds = f.loops.map((loop, li) => {
@@ -256,8 +288,30 @@ export function toSTEPText(objects, { name = 'DiceMaster', author = '' } = {}) {
       faceRefs.push(w.add(`ADVANCED_FACE('',(${bounds.join(',')}),${plane},.T.)`));
     }
     faceCount += faceRefs.length;
-    const shell = w.add(`CLOSED_SHELL('',(${faceRefs.join(',')}))`);
-    solids.push(w.add(`MANIFOLD_SOLID_BREP(${str(obj.name)},${shell})`));
+    return w.add(`CLOSED_SHELL('',(${faceRefs.join(',')}))`);
+    };
+    // Outside surface, plus any cavities (hollow dice with a core inside).
+    const comps = meshComponents(p, obj.indices).sort((a, b) => b.volume - a.volume);
+    const outer = comps.filter((c) => c.volume > 0);
+    const voids = comps.filter((c) => c.volume < 0);
+    for (const [k, comp] of outer.entries()) {
+      const shell = writeFaces(planarFaces(p, comp.indices));
+      const myVoids = k === 0 ? voids : [];
+      if (!myVoids.length) {
+        solids.push(w.add(`MANIFOLD_SOLID_BREP(${str(obj.name)},${shell})`));
+        continue;
+      }
+      // A void's shell is written facing out of the cavity, then flipped
+      // (.F.) so it faces into it, as ISO 10303-42 expects.
+      const voidRefs = myVoids.map((v) => {
+        const faces = planarFaces(p, v.indices).map((f) => ({
+          normal: f.normal.map((x) => -x),
+          loops: f.loops.map((l) => l.slice().reverse()),
+        }));
+        return w.add(`ORIENTED_CLOSED_SHELL('',*,${writeFaces(faces)},.F.)`);
+      });
+      solids.push(w.add(`BREP_WITH_VOIDS(${str(obj.name)},${shell},(${voidRefs.join(',')}))`));
+    }
   }
   const absr = w.add(`ADVANCED_BREP_SHAPE_REPRESENTATION(${str(name)},(${[...solids, placement].join(',')}),${ctx})`);
   w.add(`SHAPE_DEFINITION_REPRESENTATION(${pds},${absr})`);
