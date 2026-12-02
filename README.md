@@ -10,7 +10,82 @@ npm run build    # static site in dist/ (host anywhere, e.g. itch.io HTML upload
 npm test         # layout + mesh-quality tests
 ```
 
-## Character placement
+![DiceMaster app](docs/images/app.png)
+
+## Features
+
+### Every common die
+d4, d6, d8, d10, d00 (percentile), d12 and d20.
+
+- Size each die by edge length or across-faces distance.
+- Opposite faces sum correctly.
+- The d10 pole height is adjustable.
+- The d4 can be numbered at the corners or with one number per face.
+
+![All dice types](docs/images/dice-lineup.png)
+
+### Precise character placement
+Every face has an allowed area: the flat face inset by an edge margin you choose. Labels are
+fitted to the real outlines of the characters, not font metrics, so they never cross that margin.
+
+- **Center:** the label is centered on the face.
+- **Fit box:** the label is centered in the largest box that fits.
+- **Justify:** the label slides toward any of 8 directions, or snaps to a face corner and can rotate to point at it.
+
+The preview can outline the allowed area (blue) and each label's bounds (red).
+
+![Placement modes](docs/images/placement-modes.png)
+
+### Consistent character sizing
+Size by character height in mm, so "1" and "20" are the same height. Or fit labels as large as
+the space allows, either the same size on every face or the largest that fits each face.
+Requested sizes only shrink when they'd cross the margin, and you're told when that happens.
+
+![Uniform vs per-face sizing](docs/images/uniform-sizing.png)
+
+### Spacing control
+- Letter spacing that scales with character size.
+- Font kerning.
+- Centering on the visible ink or on the cap height.
+- Stroke-weight adjustment.
+- Automatic underline or dot markers for 6/9-style ambiguous labels.
+- Five bundled fonts, or upload your own (.ttf, .otf, .woff).
+
+### Per-face justification and overrides
+Click any face to change its text, or give it its own placement, direction, size and rotation.
+Only the settings you change are stored, so global edits still apply everywhere else.
+
+![Per-face editor](docs/images/per-face.png)
+
+### Images as face graphics
+Import an SVG, PNG, JPG or WebP. It's traced into smooth vector outlines with sub-pixel accuracy,
+and you can adjust the threshold, smoothing, simplification and speck removal with a live preview.
+Put the image on any face; it's placed and sized like characters.
+
+![Image on a face](docs/images/image-graphic.png)
+
+### Draft angle
+Engraved walls can taper toward the floor, and embossed walls toward the top. The outline on the
+face surface stays exactly as laid out. You're warned when a stroke is too thin for the chosen
+angle. The cross-sections below are real slices of exported meshes.
+
+![Draft angle cross-sections](docs/images/draft-profiles.png)
+
+### Edges, engraving and embossing
+Sharp edges, or rounded edges with a true constant-radius fillet you type in. Engrave or emboss,
+with adjustable depth or height.
+
+![Edges and emboss](docs/images/edges-emboss.png)
+
+### Print-ready meshes
+- Every build is checked to be watertight and manifold, and the result is shown in the status bar.
+- Curves are smoothed to an accuracy you set in mm.
+- Degenerate triangles are cleaned up.
+- Exports to 3MF (shared vertices) or binary STL.
+
+## Details
+
+### Character placement
 
 Every face gets an **allowed area**: the flat part of the face (after edge rounding), inset by the
 **edge margin**. Labels are fitted using the convex hull of their real glyph outlines, not font
@@ -37,14 +112,14 @@ else. "Use global" clears that face's overrides.
 d4 dice support "numbers at corners" (vertex numbering). Each corner label is confined to its own
 corner cell, so labels can't collide.
 
-## Spacing
+### Spacing
 
 - Letter spacing is added between glyph advances, after kerning, and measured in cap heights. It scales with the characters.
 - Font kerning pairs are applied (toggleable).
 - Centering uses the visible ink, or the cap-height box if you want consistent baselines.
 - 6/9-style markers (underline or dot) are added automatically to any label that reads as another label when upside down. They are excluded from centering, so the digit itself stays centered.
 
-## Images on faces
+### Images on faces
 
 Import an SVG, PNG, JPG, or WebP in the **Images** section. The image is rasterized and traced
 into vector outlines:
@@ -56,14 +131,14 @@ into vector outlines:
 Put an image on any face from the face editor (Content → Image). It's placed and sized exactly
 like characters: "height" is the image height in mm, and all placement modes and margins apply.
 
-## Edges and walls
+### Edges and walls
 
 - **Edges:** Sharp, or Rounded with a typed-in radius. The radius is a true fillet; faces stay flat and in place. Radii that would leave almost no flat face are limited, with a warning.
 - **Draft angle:** tapers engraving walls (narrower at the floor) or emboss walls (narrower at the top). The outline where it meets the face surface stays exactly as laid out, with sharp corners kept sharp (mitered). If a stroke is too thin to reach full depth at the chosen angle, you get a warning naming the affected labels.
 
   The drafted solid is the exact Minkowski sum of the narrow outline with a cone. It's built from convex pieces (one hull per outline edge) because manifold's generic Minkowski sum takes seconds per glyph.
 
-## Mesh quality
+### Mesh quality
 
 - All solid modelling uses [manifold-3d](https://github.com/elalish/manifold). Its booleans always produce watertight, 2-manifold output. The status bar reports manifold status and genus for every build.
 - Glyph curves are flattened adaptively to a chord-error tolerance in mm (default 0.005 mm), instead of using a fixed number of segments per curve.
