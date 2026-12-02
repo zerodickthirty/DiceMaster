@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS = {
   engraveStyle: 'standard', // 'standard' | 'vgroove' | 'outline'
   vAngle: 30,            // degrees from vertical, each V-groove wall
   outlineWidth: 0.45,    // mm line width of outline (hollow) characters
+  balance: false,        // vary depth per face so every face removes the same volume
   border: 'none',        // 'none' | 'line' | 'double': ring around each face
   borderWidth: 0.3,      // mm
   borderInset: 0.4,      // mm from the face's flat edge to the border
@@ -194,13 +195,31 @@ function triNormal(m, t) {
   return n.map((x) => x / l);
 }
 
+// Balancing scales each face's depth by at most this range.
+export const BALANCE_RANGE = [0.5, 1.5];
+
+/** Centre of mass of a closed triangle mesh (uniform density). */
+export function centerOfMass(positions, indices) {
+  let V = 0; const c = [0, 0, 0];
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = indices[t] * 3, b = indices[t + 1] * 3, d = indices[t + 2] * 3;
+    const ax = positions[a], ay = positions[a + 1], az = positions[a + 2];
+    const bx = positions[b], by = positions[b + 1], bz = positions[b + 2];
+    const cx = positions[d], cy = positions[d + 1], cz = positions[d + 2];
+    const v = (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
+    V += v;
+    c[0] += v * (ax + bx + cx) / 4; c[1] += v * (ay + by + cy) / 4; c[2] += v * (az + bz + cz) / 4;
+  }
+  return V ? c.map((x) => x / V) : [0, 0, 0];
+}
+
 /** Core geometry for a die: how far in it sits (t) and its edge radius. */
 export function corePlan(die, settings) {
   const c = { ...DEFAULT_SETTINGS.core, ...(settings.core || {}) };
   if (!c.enabled) return null;
   const engrave = settings.style !== 'emboss';
   // "Backs of the numbers": engraving floors, or the surface under embossing.
-  const t = (engrave ? Math.max(0.05, settings.depth) : 0) + Math.max(0, c.offset);
+  const t = (engrave ? Math.max(0.05, settings.depth) * (settings.balance ? BALANCE_RANGE[1] : 1) : 0) + Math.max(0, c.offset);
   const rCore = Math.max(0, die.rounding - t);
   const tooDeep = t >= die.inradius * 0.85;
   return { t, rCore, tooDeep };
@@ -445,13 +464,14 @@ export function buildDieMesh(wasm, settings, font) {
     // air (+over). Emboss: from the top (+depth) down into the body
     // (-over). With draft, the narrow end is the floor/top and the outline
     // exactly matches the layout where it meets the face surface.
-    const cutter = (cs, what) => {
+    const cutter = (cs, what, d = depth) => {
       const sgn = engrave ? -1 : 1;
-      if (settings.engraveStyle === 'vgroove') return vGroove(wasm, cs, { depth, sgn, over, keep, settings });
-      const { solid, lostArea } = draftedSolid(wasm, cs, { z0: sgn * depth, zs: 0, z1: -sgn * over, angle: draft, tol: settings.curveTolerance });
+      if (settings.engraveStyle === 'vgroove') return vGroove(wasm, cs, { depth: d, sgn, over, keep, settings });
+      const { solid, lostArea } = draftedSolid(wasm, cs, { z0: sgn * d, zs: 0, z1: -sgn * over, angle: draft, tol: settings.curveTolerance });
       if (lostArea > 0.05) draftLoss.push(`${what}, ${(lostArea * 100).toFixed(0)}%)`);
       return solid ? keep(solid) : null;
     };
+    const marks = []; // everything cut into (or raised on) a face, in face coordinates
     for (const item of plan.items) {
       const parts = labelOutlines(item, font, settings);
       if (!parts.length) continue;
@@ -472,8 +492,11 @@ export function buildDieMesh(wasm, settings, font) {
       // Remove points closer than a fraction of the curve tolerance.
       cs = keep(cs.simplify(settings.curveTolerance * 0.25));
       if (cs.isEmpty()) continue;
-      const solid = cutter(cs, `${item.inst.text} (face ${plan.faceNames[item.fi]}`);
-      if (solid) solids.push(keep(solid.transform(faceMatrix(item.face))));
+      // Balance groups: one per face, or per number when a face carries
+      // several (D4 corner/edge numbering: each corner's number repeats on
+      // three faces, so equal volume per number balances the corners).
+      const multi = plan.items.filter((x) => x.fi === item.fi).length > 1;
+      marks.push({ cs, fi: item.fi, face: item.face, group: multi ? `n:${item.inst.text}` : `f:${item.fi}`, what: `${item.inst.text} (face ${plan.faceNames[item.fi]}` });
     }
 
     // Face borders: rings following each flat face's outline.
@@ -494,9 +517,32 @@ export function buildDieMesh(wasm, settings, font) {
           ring = ring ? keep(ring.add(band)) : band;
         }
         if (!ring || ring.isEmpty()) return;
-        const solid = cutter(ring, `border (face ${plan.faceNames[fi]}`);
-        if (solid) solids.push(keep(solid.transform(faceMatrix(f))));
+        marks.push({ cs: ring, fi, face: f, group: null, what: `border (face ${plan.faceNames[fi]}` }); // same on every face: not balanced
       });
+    }
+
+    // Balance: marks with more ink are cut shallower (and less ink deeper),
+    // so every face removes about the same volume and the centre of mass
+    // stays put. V-grooves set their own depth, so they aren't adjusted.
+    const faceDepth = new Map();
+    plan.balance = null;
+    if (settings.balance && settings.engraveStyle !== 'vgroove') {
+      const area = new Map();
+      for (const m of marks) if (m.group) area.set(m.group, (area.get(m.group) || 0) + m.cs.area());
+      const vals = [...area.values()].filter((a) => a > 1e-6);
+      const mean = vals.reduce((a, b) => a + b, 0) / (vals.length || 1);
+      let clamped = 0;
+      for (const [g, a] of area) {
+        const want = a > 1e-6 ? mean / a : 1;
+        const f = Math.min(BALANCE_RANGE[1], Math.max(BALANCE_RANGE[0], want));
+        if (Math.abs(f - want) > 1e-6) clamped++;
+        faceDepth.set(g, depth * f);
+      }
+      plan.balance = { clamped, min: Math.min(...faceDepth.values()), max: Math.max(...faceDepth.values()) };
+    }
+    for (const m of marks) {
+      const solid = cutter(m.cs, m.what, faceDepth.get(m.group) ?? depth);
+      if (solid) solids.push(keep(solid.transform(faceMatrix(m.face))));
     }
 
     if (draftLoss.length) {
@@ -506,6 +552,8 @@ export function buildDieMesh(wasm, settings, font) {
         'Reduce the draft angle or depth, or increase stroke weight.',
       );
     }
+    const bodyMesh = body.getMesh();
+    const bodyCom = centerOfMass(bodyMesh.vertProperties, bodyMesh.triVerts);
     let result = body;
     if (solids.length) {
       const all = keep(Manifold.union(solids));
@@ -554,6 +602,17 @@ export function buildDieMesh(wasm, settings, font) {
       vertices: result.numVert(),
       volume: result.volume(),
       surfaceArea: result.surfaceArea(),
+    };
+    // Balance report: how far the centre of mass moved from the plain
+    // body's, and toward which face (the heavy side).
+    const com = centerOfMass(mesh.vertProperties, mesh.triVerts);
+    const off = v3.sub(com, bodyCom);
+    const offset = Math.hypot(...off);
+    let lean = -1, best = 0;
+    die.faces.forEach((f, i) => { const d = v3.dot(f.normal, off); if (d > best) { best = d; lean = i; } });
+    stats.balance = {
+      offset, vector: off, leanFace: lean >= 0 && offset > 1e-6 ? plan.faceNames[lean] : null,
+      depths: plan.balance,
     };
     return {
       positions: mesh.vertProperties.slice(), // numProp is 3: plain xyz

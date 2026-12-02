@@ -33,7 +33,7 @@ const IMAGES_KEY = 'dicemaster.images.v1';
 const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
-const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderInset', 'edges', 'rounding', 'chamfer'];
+const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderInset', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['fontKey', 'presets', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
@@ -270,6 +270,7 @@ worker.onmessage = (e) => {
     if (rh) rh.textContent = `Up to ${(r.roundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
     renderFaceChips();
   }
+  renderBalance();
   showStatus();
 };
 worker.onerror = (e) => setStatus('err', e.message || 'Worker failed');
@@ -864,6 +865,16 @@ function buildPanel() {
   const [dImg, bImg] = section('Images', Object.keys(settings.graphics).length > 0);
   renderImages(bImg);
 
+  // Balance
+  const [dBal, bBal] = section('Balance', false);
+  bBal.append(check(S, 'balance', {
+    label: 'Even out engraving volume', onChange: () => { onChange(); },
+    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the centre of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth.',
+  }));
+  const rep = document.createElement('div');
+  rep.id = 'balanceReport';
+  bBal.append(rep);
+
   // Quality
   const [dQ, bQ] = section('Mesh quality', false);
   bQ.append(
@@ -893,7 +904,8 @@ function buildPanel() {
   const [dPre, bPre] = section('Style presets', false);
   renderPresets(bPre, dieScope);
 
-  root.append(dSet, ...(scopeBar ? [scopeBar] : []), dPre, dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dQ, dV);
+  root.append(dSet, ...(scopeBar ? [scopeBar] : []), dPre, dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dBal, dQ, dV);
+  renderBalance();
   panelRefs = { dieScope, bDie, bTxt, bLay };
   refreshOverrideUI();
   $('#projectName').value = settings.projectName || '';
@@ -1490,6 +1502,37 @@ function renderImages(body) {
     card.append(row);
     body.append(card);
   }
+}
+
+// -------------------------------------------------------------- balance ----
+function balanceRating(offset, size) {
+  const rel = offset / size;
+  if (rel < 0.001) return ['good', 'Excellent'];
+  if (rel < 0.003) return ['good', 'Good'];
+  if (rel < 0.01) return ['warn', 'Fair'];
+  return ['bad', 'Off-balance'];
+}
+
+/** Centre-of-mass report for the dice built so far. */
+function renderBalance() {
+  const el = document.getElementById('balanceReport');
+  if (!el) return;
+  const rows = [];
+  const list = settings.viewMode === 'set' ? settings.dice : [activeEntry()];
+  for (const d of list) {
+    const r = results.get(d.id);
+    const b = r?.stats?.balance;
+    if (!b) continue;
+    const size = d.id === settings.activeDie ? settings.size : d.size;
+    const [cls, word] = balanceRating(b.offset, size);
+    const um = b.offset * 1000;
+    const lean = b.leanFace && um >= 1 ? `, heavy toward face ${escapeHtml(b.leanFace)}` : '';
+    const depths = b.depths ? ` · depths ${b.depths.min.toFixed(2)}–${b.depths.max.toFixed(2)} mm${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}` : '';
+    rows.push(`<li><span class="badge ${cls}">${word}</span> <strong>${escapeHtml(dieName(d))}</strong>: centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}${depths}</li>`);
+  }
+  el.innerHTML = rows.length
+    ? `<ul class="balance-list">${rows.join('')}</ul><p class="muted small">Measured on the finished mesh, against the same die without numbers, assuming solid material. Under 0.1% of the die's size is far smaller than the effect of print layer lines or resin shrinkage.</p>`
+    : '<p class="muted small">Builds in progress…</p>';
 }
 
 // -------------------------------------------------------------- presets ----
