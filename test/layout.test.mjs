@@ -440,23 +440,22 @@ test('general rounding matches the inscribed-sphere method on regular dice', () 
   }
 });
 
-test('blank core: shell + core = solid die; core faces sit depth + offset below the die faces', () => {
+test('blank core: numbered die stays solid; core is a separate solid depth + offset below the faces', () => {
   for (const [type, extra] of [['d20', {}], ['d6', { rounding: 2 }], ['d4crystal', {}], ['d6', { style: 'emboss' }]]) {
     const base = settingsFor(type, {}, extra);
     const solid = buildDieMesh(wasm, base, font);
-    const s = { ...base, core: { enabled: true, offset: 0.7, clearance: 0 } };
+    const s = { ...base, core: { enabled: true, offset: 0.7 } };
     const r = buildDieMesh(wasm, s, font);
-    assert.equal(r.stats.status, 'NoError');
-    assert.equal(r.stats.genus, -1, 'hollow shell = outside + cavity surface');
-    assert.equal(meshReport(r.positions, r.indices).badEdges, 0);
-    assert.ok(Math.abs(r.stats.volume + r.core.volume - solid.stats.volume) < 1e-3 * solid.stats.volume,
-      `${type}: ${r.stats.volume} + ${r.core.volume} vs ${solid.stats.volume}`);
+    // Numbered die unchanged by the core option.
+    assert.equal(r.stats.genus, 0);
+    assert.ok(Math.abs(r.stats.volume - solid.stats.volume) < 1e-6 * solid.stats.volume, `${type}: die changed`);
+    assert.equal(r.core.status, 'NoError');
+    assert.equal(meshReport(r.core.positions, r.core.indices).badEdges, 0);
     const t = (s.style === 'emboss' ? 0 : s.depth) + 0.7;
     assert.ok(Math.abs(r.core.t - t) < 1e-9);
-    // Furthest the core reaches toward each face = exactly t below it.
     const plan = planLabels(s, font);
     for (const f of plan.die.faces) {
-      const d = f.normal.reduce((a, x, k) => a + x * f.origin[k], 0);
+      const d = f.normal.reduce((a2, x, k) => a2 + x * f.origin[k], 0);
       let reach = -Infinity;
       for (let i = 0; i < r.core.positions.length; i += 3) reach = Math.max(reach, f.normal[0] * r.core.positions[i] + f.normal[1] * r.core.positions[i + 1] + f.normal[2] * r.core.positions[i + 2]);
       assert.ok(Math.abs(d - reach - t) < 1e-3, `${type}: core ${d - reach} below face, want ${t}`);
@@ -464,11 +463,7 @@ test('blank core: shell + core = solid die; core faces sit depth + offset below 
   }
 });
 
-test('blank core: clearance leaves that gap; too deep a core is skipped with a warning', () => {
-  const s = settingsFor('d12', {}, { core: { enabled: true, offset: 0.5, clearance: 0.2 } });
-  const solid = buildDieMesh(wasm, settingsFor('d12'), font);
-  const r = buildDieMesh(wasm, s, font);
-  assert.ok(r.stats.volume + r.core.volume < solid.stats.volume - 1, 'gap volume missing');
+test('blank core: too deep a core is skipped with a warning', () => {
   const deep = buildDieMesh(wasm, settingsFor('d6', {}, { core: { enabled: true, offset: 20 } }), font);
   assert.equal(deep.core, null);
   assert.ok(deep.plan.warnings.some((w) => /Core skipped/.test(w)));

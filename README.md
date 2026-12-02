@@ -52,16 +52,14 @@ as a 3MF print plate (one part per die, laid out flat) or a ZIP of STLs.
 
 ![Whole set view and glyph table](docs/images/set-and-glyphs.png)
 
-### Blank cores (two-part dice)
-Turn on **Blank Cores** to hollow every numbered die and add a matching blank core inside it.
-This is for two-colour or multi-material printing, or for printing the parts separately and
-assembling them.
+### Blank cores
+Turn on **Blank Cores** to make, for every die, a blank die of the same shape, shrunk to sit
+inside the numbers. The numbered dice themselves stay solid.
 
-- The core keeps a set **offset from the backs of the numbers**: the engraving floors, or the surface under embossed numbers. That offset is the thinnest wall of the numbered die.
+- The core keeps a set **offset from the backs of the numbers**: the engraving floors, or the surface under embossed numbers.
 - The core's edges follow the die's rounding exactly, with the radius reduced by the inset.
-- **Fit clearance** adds a gap between core and cavity for separate printing. Use 0 for printing both together.
 - **X-ray preview** shows the core inside a see-through die.
-- Exports include each core as its own solid: placed beside its die on the plate (3MF and STEP) or in its own file (STL). In STEP, the die is a proper solid with an internal cavity.
+- Cores export separately with their own buttons in the Blank Cores section: this die's core as 3MF, STL or STEP, or all cores as a 3MF plate, a ZIP of STLs, or one STEP. The main export buttons contain only the numbered dice.
 
 ![Blank core inside a D20](docs/images/blank-core.png)
 

@@ -125,3 +125,9 @@ button.link.danger { color: var(--err); }
 .drop-overlay div { background: var(--panel); color: var(--text); padding: 16px 22px; border-radius: 10px; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
 
 .chips button.blank { color: var(--muted); font-style: italic; }
+
+.core-exports { display: flex; flex-direction: column; gap: 6px; }
+.row-btns { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.row-btns span { min-width: 62px; }
+.row-btns button { padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.row-btns button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }

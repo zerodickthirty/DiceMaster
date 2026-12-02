@@ -47,10 +47,9 @@ export const DEFAULT_SETTINGS = {
   glyphs: {},            // set-wide, per value: { [value]: { text, graphic, mark, scale } }
   setScale: 0,           // when > 0, caps the uniform base height (match a whole set)
   graphics: {},          // { [id]: { name, contours (normalized), aspect } }
-  core: {                // blank inner core for two-part / multi-material dice
+  core: {                // blank core: the die shrunk to sit inside the numbers
     enabled: false,
     offset: 0.6,         // mm from the backs of the numbers to the core
-    clearance: 0,        // mm gap between core and cavity (0 = print together)
   },
 };
 
@@ -160,20 +159,16 @@ function transferLabels(src, srcFlags, dst) {
   return out;
 }
 
-/**
- * Core geometry for a die: how far in it sits (t), its edge radius, and the
- * cavity it needs (the core grown by the clearance).
- */
+/** Core geometry for a die: how far in it sits (t) and its edge radius. */
 export function corePlan(die, settings) {
   const c = { ...DEFAULT_SETTINGS.core, ...(settings.core || {}) };
   if (!c.enabled) return null;
   const engrave = settings.style !== 'emboss';
   // "Backs of the numbers": engraving floors, or the surface under embossing.
   const t = (engrave ? Math.max(0.05, settings.depth) : 0) + Math.max(0, c.offset);
-  const clearance = Math.max(0, c.clearance);
   const rCore = Math.max(0, die.rounding - t);
   const tooDeep = t >= die.inradius * 0.85;
-  return { t, rCore, clearance, tCavity: t - clearance, rCavity: rCore + clearance, tooDeep };
+  return { t, rCore, tooDeep };
 }
 
 function solidFrom(Manifold, spec, detail) {
@@ -449,24 +444,19 @@ export function buildDieMesh(wasm, settings, font) {
       result = keep(engrave ? body.subtract(all) : body.add(all));
       result = dropSlivers(Manifold, result, keep);
     }
-    // Blank core: hollow the numbered die to the core's shape (grown by the
-    // fit clearance) and build the core itself as a separate solid.
+    // Blank core: a separate solid (the numbered die itself stays solid).
     let core = null;
-    let cavityId = -1;
     const cp = corePlan(die, settings);
     if (cp?.tooDeep) {
       plan.warnings.push(`Core skipped: depth plus offset (${cp.t.toFixed(2)} mm) leaves almost nothing inside this die. Reduce the offset.`);
     } else if (cp) {
       const detail = Math.max(2, settings.sphereDetail | 0);
-      const cavity = keep(keep(solidFrom(Manifold, shrunkSolid(die, cp.tCavity, cp.rCavity), detail)).asOriginal());
-      cavityId = cavity.originalID();
-      result = keep(result.subtract(cavity));
       const coreSolid = keep(solidFrom(Manifold, shrunkSolid(die, cp.t, cp.rCore), detail));
       const cm = coreSolid.getMesh();
       core = {
         positions: cm.vertProperties.slice(), indices: cm.triVerts.slice(),
         volume: coreSolid.volume(), triangles: coreSolid.numTri(), status: coreSolid.status(),
-        t: cp.t, clearance: cp.clearance,
+        t: cp.t,
       };
     }
 
@@ -476,7 +466,7 @@ export function buildDieMesh(wasm, settings, font) {
     const rawLabel = new Uint8Array(raw.triVerts.length / 3);
     if (raw.runIndex && raw.runOriginalID) {
       for (let r = 0; r < raw.runOriginalID.length; r++) {
-        if (raw.runOriginalID[r] === bodyId || raw.runOriginalID[r] === cavityId) continue;
+        if (raw.runOriginalID[r] === bodyId) continue;
         rawLabel.fill(1, raw.runIndex[r] / 3, raw.runIndex[r + 1] / 3);
       }
     }
@@ -489,7 +479,6 @@ export function buildDieMesh(wasm, settings, font) {
     const mesh = result.getMesh();
     const triLabel = transferLabels(raw, rawLabel, mesh);
     const stats = {
-      hollow: !!core, // a cavity adds a second (inner) surface
       status: result.status(),
       genus: result.genus(),
       triangles: result.numTri(),

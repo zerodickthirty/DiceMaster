@@ -174,12 +174,11 @@ worker.onerror = (e) => setStatus('err', e.message || 'Worker failed');
 function showStatus() {
   const r = results.get(settings.activeDie);
   if (!r) return;
-  // A die hollowed for a core has two surfaces (outside + cavity): genus −1.
-  const good = (x) => x.stats.status === 'NoError' && x.stats.genus === (x.stats.hollow ? -1 : 0);
+  const good = (x) => x.stats.status === 'NoError' && x.stats.genus === 0 && (!x.core || x.core.status === 'NoError');
   const sizes = r.labels.map((l) => l.scale).filter((x) => x > 0);
   const hmin = Math.min(...sizes), hmax = Math.max(...sizes);
   const hTxt = sizes.length ? (Math.abs(hmax - hmin) < 0.005 ? `${hmin.toFixed(2)} mm` : `${hmin.toFixed(2)}–${hmax.toFixed(2)} mm`) : '—';
-  let txt = `${dieName(activeEntry())}: ${good(r) ? (r.core ? 'watertight, hollow + core' : 'watertight manifold') : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
+  let txt = `${dieName(activeEntry())}: ${good(r) ? (r.core ? 'watertight manifold, core ready' : 'watertight manifold') : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
     `${r.stats.triangles.toLocaleString()} tris · char height ${hTxt}${r.stats.cached ? '' : ` · ${r.stats.ms.toFixed(0)} ms`}`;
   let ok = good(r);
   if (settings.viewMode === 'set' && settings.dice.length > 1) {
@@ -610,8 +609,8 @@ function buildPanel() {
   const [dCore, bCore] = section('Blank cores', !!settings.core.enabled);
   const coreChanged = () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); rebuild(); };
   bCore.append(check(settings.core, 'enabled', {
-    label: 'Make a blank core inside every die',
-    hint: 'Each numbered die is hollowed out and a blank core of the same shape fills it. Print them together in two colours/materials, or separately and assemble.',
+    label: 'Make a blank core for every die',
+    hint: 'A blank die of the same shape, shrunk to sit inside the numbers. The numbered dice stay solid; cores are exported separately with the buttons below.',
     onChange: () => { if (settings.core.enabled) settings.showCore ??= true; buildPanel(); coreChanged(); },
   }));
   if (settings.core.enabled) {
@@ -621,15 +620,30 @@ function buildPanel() {
     bCore.append(
       num(settings.core, 'offset', { label: 'Offset from number backs', min: 0.2, max: 5, step: 0.05, unit: 'mm', onChange: coreChanged,
         hint: 'Distance from the bottom of the engraved numbers (or from the surface under embossed numbers) to the core. This is the thinnest wall of the numbered die.' }),
-      num(settings.core, 'clearance', { label: 'Fit clearance', min: 0, max: 0.6, step: 0.01, unit: 'mm', onChange: coreChanged,
-        hint: '0 for printing die and core together (multi-material). Add a small gap, e.g. 0.1–0.2 mm, if you print them separately and assemble.' }),
       check(settings, 'showCore', { label: 'X-ray preview (see core inside)', onChange: () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); save(); } }),
       field('Core color (preview only)', coreColor),
     );
-    const note = document.createElement('p');
-    note.className = 'muted small';
-    note.textContent = 'Exports include each core as its own solid, placed beside its die (3MF and STEP) or in its own file (STL).';
-    bCore.append(note);
+    // Cores export on their own; the main export buttons are numbered dice only.
+    const exp = document.createElement('div');
+    exp.className = 'core-exports';
+    const btn = (text, fn, primary) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = text; if (primary) b.className = 'primary';
+      b.onclick = fn;
+      return b;
+    };
+    const name = dieName(activeEntry());
+    const row1 = document.createElement('div'); row1.className = 'row-btns';
+    row1.append(Object.assign(document.createElement('span'), { className: 'muted small', textContent: `${name} Core:` }),
+      btn('3MF', () => exportCore('3mf'), true), btn('STL', () => exportCore('stl')), btn('STEP', () => exportCore('step')));
+    exp.append(row1);
+    if (settings.dice.length > 1) {
+      const row2 = document.createElement('div'); row2.className = 'row-btns';
+      row2.append(Object.assign(document.createElement('span'), { className: 'muted small', textContent: 'All Cores:' }),
+        btn('3MF Plate', () => exportCores('3mf'), true), btn('STLs (.zip)', () => exportCores('stl')), btn('STEP', () => exportCores('step')));
+      exp.append(row2);
+    }
+    bCore.append(exp);
   }
 
   // Layout
@@ -1182,20 +1196,8 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const baseName = () => `${slug(settings.projectName)}-${dieName(activeEntry()).replace(/%/g, 'Pct').replace(/[^a-z0-9]+/gi, '')}-${settings.size}mm`;
-/** The current die's parts: the (possibly hollow) die, plus its core if any. */
-function dieParts(r, name) {
-  const parts = [{ name, positions: r.positions, indices: r.indices }];
-  if (r.core) parts.push({ name: `${name}-core`, positions: r.core.positions, indices: r.core.indices });
-  return parts;
-}
-$('#exportStl').onclick = async () => {
-  if (!lastResult) return;
-  const parts = dieParts(lastResult, baseName());
-  if (parts.length === 1) download(toSTL(parts[0].positions, parts[0].indices), `${baseName()}.stl`);
-  else download(await stlZip(parts), `${baseName()}-stl.zip`);
-};
-// 3MF: die and core side by side on the bed as separate solids.
-$('#export3mf').onclick = () => lastResult && download(to3MFMulti(plateLayout(dieParts(lastResult, baseName()))), `${baseName()}.3mf`);
+$('#exportStl').onclick = () => lastResult && download(toSTL(lastResult.positions, lastResult.indices), `${baseName()}.stl`);
+$('#export3mf').onclick = () => lastResult && download(to3MF(lastResult.positions, lastResult.indices, baseName()), `${baseName()}.3mf`);
 
 /** Build anything not yet built, then hand back every die's mesh. */
 async function setMeshes() {
@@ -1206,27 +1208,19 @@ async function setMeshes() {
   }
   return settings.dice.map((d) => ({ name: `${dieName(d).replace(/%/g, 'Pct')}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9-]+/gi, ''), ...results.get(d.id) }));
 }
-/** Every die and core of the set as separate solids, laid out flat on a plate. */
-async function setParts() {
-  const parts = (await setMeshes()).flatMap((d) => [
-    { name: d.name, positions: d.positions, indices: d.indices },
-    ...(d.core ? [{ name: `${d.name}-core`, positions: d.core.positions, indices: d.core.indices }] : []),
-  ]);
-  return plateLayout(parts);
-}
 /** STEP is written on the main thread; give the status a frame to paint first. */
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 $('#exportStep').onclick = async () => {
   if (!lastResult) return;
   setStatus('busy', 'Writing STEP…');
   await nextFrame();
-  download(toSTEP(plateLayout(dieParts(lastResult, baseName())), { name: baseName() }), `${baseName()}.step`);
+  download(toSTEP([{ name: baseName(), positions: lastResult.positions, indices: lastResult.indices }], { name: baseName() }), `${baseName()}.step`);
   showStatus();
 };
 $('#exportSetStep').onclick = async () => {
   try {
-    const objs = await setParts();
-    setStatus('busy', `Writing STEP for ${objs.length} parts…`);
+    const objs = plateLayout(await setMeshes());
+    setStatus('busy', `Writing STEP for ${objs.length} dice…`);
     await nextFrame();
     download(toSTEP(objs, { name: `${slug(settings.projectName)}-set` }), `${slug(settings.projectName)}-set.step`);
     showStatus();
@@ -1234,17 +1228,46 @@ $('#exportSetStep').onclick = async () => {
 };
 $('#exportSet3mf').onclick = async () => {
   try {
-    download(to3MFMulti(await setParts()), `${slug(settings.projectName)}-set.3mf`);
+    download(to3MFMulti(plateLayout(await setMeshes())), `${slug(settings.projectName)}-set.3mf`);
     showStatus();
   } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
 };
 $('#exportSetStl').onclick = async () => {
   try {
-    const parts = (await setMeshes()).flatMap((d) => [d, ...(d.core ? [{ name: `${d.name}-core`, positions: d.core.positions, indices: d.core.indices }] : [])]);
-    download(await stlZip(parts), `${slug(settings.projectName)}-set-stl.zip`);
+    download(await stlZip(await setMeshes()), `${slug(settings.projectName)}-set-stl.zip`);
     showStatus();
   } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
 };
+
+// ----------------------------------------------------------- core exports --
+const coreOf = (m, name) => ({ name: `${name}-core`, positions: m.core.positions, indices: m.core.indices });
+async function exportCore(kind) {
+  if (!lastResult?.core) { setStatus('err', 'No core yet: wait for the build to finish.'); return; }
+  const part = coreOf(lastResult, baseName());
+  if (kind === 'stl') download(toSTL(part.positions, part.indices), `${part.name}.stl`);
+  else if (kind === '3mf') download(to3MF(part.positions, part.indices, part.name), `${part.name}.3mf`);
+  else {
+    setStatus('busy', 'Writing STEP…');
+    await nextFrame();
+    download(toSTEP([part], { name: part.name }), `${part.name}.step`);
+    showStatus();
+  }
+}
+async function exportCores(kind) {
+  try {
+    const parts = (await setMeshes()).filter((m) => m.core).map((m) => coreOf(m, m.name));
+    if (!parts.length) throw new Error('no cores built');
+    const base = `${slug(settings.projectName)}-cores`;
+    if (kind === 'stl') download(await stlZip(parts), `${base}-stl.zip`);
+    else if (kind === '3mf') download(to3MFMulti(plateLayout(parts)), `${base}.3mf`);
+    else {
+      setStatus('busy', `Writing STEP for ${parts.length} cores…`);
+      await nextFrame();
+      download(toSTEP(plateLayout(parts), { name: base }), `${base}.step`);
+    }
+    showStatus();
+  } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
+}
 $('#resetAll').onclick = () => {
   if (!confirm('Reset placement, character and edge settings to defaults? Your dice, face edits, glyphs and images are kept.')) return;
   const keepKeys = [...UI_KEYS, ...DIE_KEYS, 'graphics', 'glyphs'];
