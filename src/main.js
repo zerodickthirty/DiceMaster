@@ -2,6 +2,7 @@ import './style.css';
 import { parse } from 'opentype.js/dist/opentype.mjs';
 import { Viewer } from './viewer.js';
 import { toSTL, to3MF, to3MFMulti, stlZip, plateLayout } from './export.js';
+import { toSTEP } from './step.js';
 import { DICE, buildDie } from './core/dice.js';
 import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues } from './core/build.js';
 import { localFontsSupported, listLocalFonts, loadLocalFont, facesFromFile } from './localfonts.js';
@@ -868,6 +869,7 @@ function renderExportButtons() {
   $('#exportSet').hidden = !set;
   $('#export3mf').textContent = set ? `3MF (${dieName(activeEntry())})` : 'Export 3MF';
   $('#exportStl').textContent = set ? `STL (${dieName(activeEntry())})` : 'Export STL';
+  $('#exportStep').textContent = set ? `STEP (${dieName(activeEntry())})` : 'STEP';
 }
 
 function renderFaceChips() {
@@ -1123,6 +1125,24 @@ async function setMeshes() {
   }
   return settings.dice.map((d) => ({ name: `${dieName(d)}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9%-]+/gi, ''), ...results.get(d.id) }));
 }
+/** STEP is written on the main thread; give the status a frame to paint first. */
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+$('#exportStep').onclick = async () => {
+  if (!lastResult) return;
+  setStatus('busy', 'Writing STEP…');
+  await nextFrame();
+  download(toSTEP([{ name: baseName(), positions: lastResult.positions, indices: lastResult.indices }], { name: baseName() }), `${baseName()}.step`);
+  showStatus();
+};
+$('#exportSetStep').onclick = async () => {
+  try {
+    const objs = plateLayout(await setMeshes());
+    setStatus('busy', `Writing STEP for ${objs.length} dice…`);
+    await nextFrame();
+    download(toSTEP(objs, { name: `${slug(settings.projectName)}-set` }), `${slug(settings.projectName)}-set.step`);
+    showStatus();
+  } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
+};
 $('#exportSet3mf').onclick = async () => {
   try {
     const objs = plateLayout(await setMeshes());

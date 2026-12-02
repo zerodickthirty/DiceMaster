@@ -105,7 +105,16 @@ with adjustable depth or height.
 - Every build is checked to be watertight and manifold, and the result is shown in the status bar.
 - Curves are smoothed to an accuracy you set in mm.
 - Degenerate triangles are cleaned up.
-- Exports to 3MF (shared vertices) or binary STL.
+- Exports to 3MF (shared vertices), binary STL, or **STEP** for CAD (one die, or the whole set as separate solid bodies).
+
+#### About STEP export
+STEP files open as closed solid bodies in Fusion 360, SolidWorks, Onshape, FreeCAD and other CAD
+tools. DiceMaster builds dice as precise triangle meshes, so the STEP export merges every flat region
+into a single CAD face: die faces with the numbers as holes, engraving floors, and straight walls.
+Curved areas (rounded edges, glyph curves) stay as small flat facets rather than true curved
+surfaces. Files are larger than STL (a d20 is about 5 MB). `npm run test:step` checks the exports
+with the OpenCascade CAD kernel (needs `pip install gmsh`): each die must import as a closed solid
+whose volume matches the mesh.
 
 ## Details
 
@@ -182,6 +191,7 @@ src/core/text.js    font shaping, kerning/tracking, adaptive flattening, 6/9 mar
 src/core/dice.js    polyhedra, face frames, label numbering
 src/core/draft.js   exact drafted (tapered) extrusions
 src/core/trace.js   raster → vector tracing (marching squares, simplification)
+src/step.js         STEP (AP214) export: planar-face merging into B-rep solids
 src/images.js       image decoding / coverage / preview (browser side)
 src/localfonts.js   installed fonts (Local Font Access API, .ttc extraction)
 src/core/build.js   planning + manifold CSG

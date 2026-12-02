@@ -7,7 +7,8 @@
     "test": "node test/smoke.mjs && node test/layout.test.mjs",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:step": "node test/step-export.mjs .step-test && python3 test/validate_step.py .step-test"
   },
   "keywords": [],
   "author": "",
