@@ -70,7 +70,10 @@ Requested sizes only shrink when they'd cross the margin, and you're told when t
 - Centering on the visible ink or on the cap height.
 - Stroke-weight adjustment.
 - Automatic underline or dot markers for 6/9-style ambiguous labels.
-- Five bundled fonts, **fonts installed on your computer** (Chrome and Edge on desktop, after you grant permission; collection files such as .ttc are supported), or upload a font file (.ttf, .otf, .woff).
+- Five bundled fonts, plus your own:
+  - **Upload or drag in a font file** (.ttf, .otf, .woff, or a .ttc/.otc collection, where you pick the face). Works in every browser, including Firefox. Uploaded fonts are **remembered in the browser**, so they stay in the font list on later visits. You can remove them under "fonts saved in this browser".
+  - **Fonts installed on your computer** can be listed directly in Chrome and Edge on desktop, after you grant permission. Firefox and Safari don't offer this browser feature for privacy reasons, so use upload there.
+- Drag and drop works anywhere in the app: fonts, images (become face graphics), and `.dicemaster.json` projects.
 
 ### Per-face justification and overrides
 Click any face to change its text, or give it its own placement, direction, size and rotation.

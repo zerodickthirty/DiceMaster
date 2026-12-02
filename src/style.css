@@ -115,3 +115,11 @@ button.link.danger { color: var(--err); }
 .local-fonts select[size] { padding: 2px; }
 .export-set { display: flex; gap: 6px; align-items: center; width: 100%; flex-wrap: wrap; }
 .actions .export-set button { padding: 6px 10px; }
+
+.face-picker { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--accent); border-radius: 8px; padding: 8px; }
+.saved-fonts summary { padding: 0; font-weight: 400; cursor: pointer; }
+.saved-fonts .row { align-items: center; padding: 3px 0; }
+.drop-overlay { position: fixed; inset: 0; z-index: 50; display: none; place-items: center;
+  background: color-mix(in srgb, var(--accent) 18%, transparent); border: 3px dashed var(--accent); pointer-events: none; }
+.drop-overlay.on { display: grid; }
+.drop-overlay div { background: var(--panel); color: var(--text); padding: 16px 22px; border-radius: 10px; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.15); }

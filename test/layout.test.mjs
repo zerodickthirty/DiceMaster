@@ -8,6 +8,7 @@ import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/co
 import { DICE } from '../src/core/dice.js';
 import { draftedSolid } from '../src/core/draft.js';
 import { traceField, ringArea } from '../src/core/trace.js';
+import * as localFonts from '../src/localfonts.js';
 
 const buf = readFileSync(new URL('../node_modules/@fontsource/roboto-condensed/files/roboto-condensed-latin-700-normal.woff', import.meta.url));
 const font = parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -309,7 +310,7 @@ test('setScale caps uniform height so a set can match', () => {
 });
 
 {
-  const { ttcFonts, postScriptName } = await import('../src/localfonts.js');
+  const { ttcFonts, postScriptName, facesFromFile } = await import('../src/localfonts.js');
   const ttcPath = '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc';
   let buf = null;
   try { const b = readFileSync(ttcPath); buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); } catch { /* not installed */ }
@@ -319,10 +320,22 @@ test('setScale caps uniform height so a set can match', () => {
     assert.ok(subs.length >= 2);
     const names = subs.map((sb) => postScriptName(parse(sb)));
     assert.equal(new Set(names).size, subs.length, names.join(','));
+    const faces = facesFromFile(buf);
+    assert.equal(faces.length, subs.length);
+    assert.ok(faces.every((x) => x.fullName && x.postScriptName), JSON.stringify(faces.map((x) => x.fullName)));
     const f = parse(subs[1]);
     const lbl = planLabels(settingsFor('d6'), f);
     assert.ok(lbl.items.length === 6);
   });
 }
+
+test('font files: plain font gives one named face; WOFF2 gets a clear error', () => {
+  const { facesFromFile: ff } = localFonts;
+  const faces = ff(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  assert.equal(faces.length, 1);
+  assert.match(faces[0].fullName, /Roboto Condensed/);
+  const w2 = new Uint8Array(64); w2.set([0x77, 0x4f, 0x46, 0x32]);
+  assert.throws(() => ff(w2.buffer), /WOFF2/);
+});
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

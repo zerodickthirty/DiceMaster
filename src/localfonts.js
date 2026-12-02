@@ -77,3 +77,39 @@ export function ttcFonts(buf) {
   }
   return out;
 }
+
+/** A font's display names, across opentype.js 1/2 name layouts. */
+export function fontNames(f) {
+  const n = f.names || {};
+  const get = (k) => {
+    for (const src of [n, n.windows, n.macintosh]) {
+      const v = src?.[k];
+      if (v) return v.en ?? Object.values(v)[0];
+    }
+    return undefined;
+  };
+  const family = get('preferredFamily') || get('fontFamily') || 'Font';
+  const style = get('preferredSubfamily') || get('fontSubfamily') || '';
+  return { family, style, fullName: get('fullName') || `${family} ${style}`.trim(), postScriptName: postScriptName(f) };
+}
+
+/**
+ * Every usable face in a font file. Single fonts give one face; collections
+ * (.ttc/.otc) give one per face inside. WOFF2 isn't readable by opentype.js,
+ * so it gets a clear error instead of a parse failure.
+ */
+export function facesFromFile(buf) {
+  const dv = new DataView(buf);
+  const sig = buf.byteLength >= 4 ? tag(dv, 0) : '';
+  if (sig === 'wOF2') throw new Error('WOFF2 fonts aren\'t supported yet. Use the .ttf, .otf or .woff version of the font');
+  const bufs = sig === 'ttcf' ? ttcFonts(buf) : [buf];
+  const faces = [];
+  for (const b of bufs) {
+    try {
+      const font = parse(b.slice(0));
+      faces.push({ data: b, ...fontNames(font) });
+    } catch { /* skip unreadable faces (e.g. bitmap-only) */ }
+  }
+  if (!faces.length) throw new Error('No readable outline fonts in this file');
+  return faces;
+}

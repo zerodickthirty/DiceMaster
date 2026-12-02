@@ -4,7 +4,8 @@ import { Viewer } from './viewer.js';
 import { toSTL, to3MF, to3MFMulti, stlZip, plateLayout } from './export.js';
 import { DICE, buildDie } from './core/dice.js';
 import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues } from './core/build.js';
-import { localFontsSupported, listLocalFonts, loadLocalFont } from './localfonts.js';
+import { localFontsSupported, listLocalFonts, loadLocalFont, facesFromFile } from './localfonts.js';
+import { rememberFont, savedFonts, forgetFont } from './fontstore.js';
 import { DEFAULT_TRACE, readAsDataURL, traceImage, drawPreview } from './images.js';
 
 import robotoCondensed from '@fontsource/roboto-condensed/files/roboto-condensed-latin-700-normal.woff?url';
@@ -282,7 +283,8 @@ async function openProject(file) {
       const buf = b64.decode(f.data);
       parse(buf.slice(0));
       fontBuffers.set(f.key, buf);
-      if (!customFonts.some((c) => c.key === f.key)) customFonts.push({ key: f.key, name: f.name, source: 'project' });
+      if (!customFonts.some((c) => c.key === f.key)) customFonts.push({ key: f.key, name: f.name, source: 'saved' });
+      rememberFont({ key: f.key, name: f.name, data: buf, source: 'project' });
     }
     imageSources = { ...imageSources, ...(project.imageSources || {}) };
     saveImages();
@@ -539,30 +541,19 @@ function buildPanel() {
 
   // Characters
   const [dTxt, bTxt] = section('Characters');
-  const fontSel = select(settings, 'fontKey', [...BUILTIN_FONTS, ...customFonts].map((f) => [f.key, f.name]), {
+  const tagFor = (f) => (f.source === 'local' ? ' · installed' : f.source === 'saved' || f.source === 'upload' ? ' · saved' : '');
+  const fontSel = select(settings, 'fontKey', [...BUILTIN_FONTS, ...customFonts].map((f) => [f.key, `${f.name}${tagFor(f)}`]), {
     label: 'Font', onChange: () => loadFont(settings.fontKey).then(rebuild),
   });
   const up = document.createElement('input');
-  up.type = 'file'; up.accept = '.ttf,.otf,.woff'; up.id = 'fontUpload';
-  up.onchange = async () => {
-    const file = up.files[0];
-    if (!file) return;
-    const buf = await file.arrayBuffer();
-    try {
-      parse(buf.slice(0));
-    } catch (err) { setStatus('err', `Could not read font: ${err.message}`); return; }
-    const key = `custom:${file.name}:${file.size}`;
-    fontBuffers.set(key, buf);
-    if (!customFonts.some((f) => f.key === key)) customFonts.push({ key, name: file.name, source: 'upload' });
-    settings.fontKey = key;
-    buildPanel(); rebuild();
-  };
+  up.type = 'file'; up.accept = FONT_EXTS.map((e) => `.${e}`).join(','); up.id = 'fontUpload';
+  up.onchange = () => { const f = up.files[0]; up.value = ''; if (f) addFontFile(f); };
   const upLbl = document.createElement('label');
   upLbl.className = 'upload';
-  upLbl.textContent = 'Upload font (.ttf .otf .woff)';
+  upLbl.textContent = 'Upload font file (.ttf .otf .woff .ttc), or drop it anywhere';
   upLbl.appendChild(up);
   bTxt.append(
-    fontSel, upLbl, localFontPicker(),
+    fontSel, upLbl, facePicker(), savedFontList(), localFontPicker(),
     seg(settings, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange }),
     num(settings, 'depth', { label: settings.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
     num(settings, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
@@ -740,6 +731,83 @@ function renderGlyphs(body) {
   }
 }
 
+// ------------------------------------------------------------ font files --
+const FONT_EXTS = ['ttf', 'otf', 'woff', 'woff2', 'ttc', 'otc'];
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];
+let pendingFaces = null; // faces from a collection, waiting for the user to pick one
+
+/** Upload or drop of a font file: single fonts apply at once; collections ask which face. */
+async function addFontFile(file) {
+  try {
+    const faces = facesFromFile(await file.arrayBuffer());
+    if (faces.length === 1) { await useFontFace(faces[0], 'upload'); return; }
+    pendingFaces = { name: file.name, faces };
+    openState.set('Characters', true);
+    buildPanel();
+    setStatus('ok', `${file.name} holds ${faces.length} fonts: choose one under Characters → Font`);
+  } catch (err) {
+    setStatus('err', `Could not use ${file.name}: ${err.message}`);
+  }
+}
+
+/** Make a face the current font and remember it in this browser. */
+async function useFontFace(face, source) {
+  const key = `upload:${face.postScriptName || face.fullName}`;
+  fontBuffers.set(key, face.data);
+  const existing = customFonts.find((f) => f.key === key);
+  if (existing) existing.source = 'saved'; else customFonts.push({ key, name: face.fullName, source: 'saved' });
+  settings.fontKey = key;
+  pendingFaces = null;
+  const stored = await rememberFont({ key, name: face.fullName, data: face.data, source });
+  buildPanel(); rebuild();
+  if (!stored) setStatus('ok', `Using ${face.fullName}. (This browser won't let DiceMaster remember it for next time, e.g. in a private window; save a project to keep it.)`);
+}
+
+/** Choose a face from an uploaded collection (.ttc/.otc). */
+function facePicker() {
+  const box = document.createElement('div');
+  if (!pendingFaces) return box;
+  box.className = 'face-picker';
+  const sel = document.createElement('select');
+  sel.size = Math.min(8, pendingFaces.faces.length);
+  sel.innerHTML = pendingFaces.faces.map((f, i) => `<option value="${i}">${escapeHtml(f.fullName)}</option>`).join('');
+  sel.onchange = () => useFontFace(pendingFaces.faces[+sel.value], 'upload');
+  const cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.className = 'link'; cancel.textContent = 'Cancel';
+  cancel.onclick = () => { pendingFaces = null; buildPanel(); };
+  box.append(field(`Choose a font from ${escapeHtml(pendingFaces.name)}`, sel), cancel);
+  return box;
+}
+
+/** Fonts remembered in this browser, with a way to forget them. */
+function savedFontList() {
+  const box = document.createElement('div');
+  const saved = customFonts.filter((f) => f.source === 'saved');
+  if (!saved.length) return box;
+  const d = document.createElement('details');
+  d.className = 'saved-fonts';
+  d.innerHTML = `<summary class="muted small">${saved.length} font${saved.length > 1 ? 's' : ''} saved in this browser</summary>`;
+  for (const f of saved) {
+    const row = document.createElement('div');
+    row.className = 'row small';
+    const name = document.createElement('span');
+    name.textContent = f.name;
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'link danger'; x.textContent = 'Forget';
+    x.onclick = async () => {
+      await forgetFont(f.key);
+      customFonts.splice(customFonts.indexOf(f), 1);
+      fontBuffers.delete(f.key);
+      if (settings.fontKey === f.key) { settings.fontKey = BUILTIN_FONTS[0].key; await loadFont(settings.fontKey); rebuild(); }
+      buildPanel();
+    };
+    row.append(name, x);
+    d.appendChild(row);
+  }
+  box.appendChild(d);
+  return box;
+}
+
 let localFaces = null;
 /** "Use a font installed on this computer" (Chrome/Edge desktop). */
 function localFontPicker() {
@@ -914,34 +982,34 @@ function renderFaceEditor() {
 }
 
 // --------------------------------------------------------------- images ----
+async function importImageFile(file) {
+  try {
+    const src = await readAsDataURL(file);
+    const id = `img${Date.now().toString(36)}`;
+    const opts = { ...DEFAULT_TRACE };
+    setStatus('busy', `Tracing ${file.name}…`);
+    const t = await traceImage(src, opts);
+    if (!t.contours.length) throw new Error('nothing to trace: try another source mode or threshold');
+    imageSources[id] = { src, opts };
+    saveImages();
+    settings.graphics[id] = { name: file.name.replace(/\.[^.]+$/, ''), contours: t.contours, aspect: t.aspect, pointCount: t.pointCount };
+    // Put it on the selected face right away, if any.
+    if (selectedFace != null) {
+      settings.faceOverrides[selectedFace] = { ...(settings.faceOverrides[selectedFace] || {}), graphic: id };
+    }
+    openState.set('Images', true);
+    buildPanel(); rebuild();
+  } catch (err) { setStatus('err', `Image import failed: ${err.message}`); }
+}
+
 function renderImages(body) {
   body.innerHTML = '';
   const up = document.createElement('input');
   up.type = 'file'; up.accept = 'image/png,image/jpeg,image/svg+xml,image/webp,image/gif,.svg'; up.id = 'imageUpload';
-  up.onchange = async () => {
-    const file = up.files[0];
-    if (!file) return;
-    up.value = '';
-    try {
-      const src = await readAsDataURL(file);
-      const id = `img${Date.now().toString(36)}`;
-      const opts = { ...DEFAULT_TRACE };
-      setStatus('busy', `Tracing ${file.name}…`);
-      const t = await traceImage(src, opts);
-      if (!t.contours.length) throw new Error('nothing to trace: try another source mode or threshold');
-      imageSources[id] = { src, opts };
-      saveImages();
-      settings.graphics[id] = { name: file.name.replace(/\.[^.]+$/, ''), contours: t.contours, aspect: t.aspect, pointCount: t.pointCount };
-      // Put it on the selected face right away, if any.
-      if (selectedFace != null) {
-        settings.faceOverrides[selectedFace] = { ...(settings.faceOverrides[selectedFace] || {}), graphic: id };
-      }
-      buildPanel(); rebuild();
-    } catch (err) { setStatus('err', `Image import failed: ${err.message}`); }
-  };
+  up.onchange = () => { const f = up.files[0]; up.value = ''; if (f) importImageFile(f); };
   const lbl = document.createElement('label');
   lbl.className = 'upload';
-  lbl.textContent = 'Import image (SVG, PNG, JPG)';
+  lbl.textContent = 'Import image (SVG, PNG, JPG), or drop it anywhere';
   lbl.appendChild(up);
   const hint = document.createElement('p');
   hint.className = 'muted';
@@ -1083,9 +1151,42 @@ $('#saveProject').onclick = saveProject;
 $('#newProject').onclick = newProject;
 $('#openProject').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openProject(f); };
 
+// ----------------------------------------------------------- drag & drop --
+// Drop a font, an image or a project file anywhere on the app.
+{
+  const overlay = document.createElement('div');
+  overlay.className = 'drop-overlay';
+  overlay.innerHTML = '<div>Drop a font, image or <code>.dicemaster.json</code> project</div>';
+  document.body.appendChild(overlay);
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; overlay.classList.add('on'); });
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) overlay.classList.remove('on'); });
+  window.addEventListener('drop', async (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0; overlay.classList.remove('on');
+    for (const file of e.dataTransfer.files) {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (FONT_EXTS.includes(ext)) await addFontFile(file);
+      else if (IMAGE_EXTS.includes(ext) || file.type.startsWith('image/')) await importImageFile(file);
+      else if (ext === 'json') await openProject(file);
+      else setStatus('err', `${file.name}: drop a font (.ttf .otf .woff .ttc), an image, or a .dicemaster.json project`);
+    }
+  });
+}
+
 // ----------------------------------------------------------------- boot ----
 buildPanel();
-loadFont(settings.fontKey)
+savedFonts()
+  .then((list) => {
+    for (const f of list) {
+      fontBuffers.set(f.key, f.data);
+      if (!customFonts.some((c) => c.key === f.key)) customFonts.push({ key: f.key, name: f.name, source: 'saved' });
+    }
+  })
+  .then(() => loadFont(settings.fontKey))
   .catch(() => { settings.fontKey = BUILTIN_FONTS[0].key; return loadFont(settings.fontKey); })
   .then(() => {
     if (!fontBuffers.has(settings.fontKey)) {
