@@ -426,6 +426,30 @@ test('D4 Crystal: four numbered long faces (opposites sum to 5), rounded mesh wa
   }
 });
 
+test('D4 Crystal tip height: pointed ends are the requested height; numbered faces shorten', () => {
+  const size = 14;
+  let prevFace = Infinity;
+  for (const tip of [0.2, 0.5, 1.0]) {
+    const s = settingsFor('d4crystal', {}, { size, crystalLength: 2.6, crystalTip: tip, rounding: 0 });
+    const plan = planLabels(s, font);
+    const zs = plan.die.verts.map((v) => v[2]);
+    const top = Math.max(...zs);
+    const baseTop = Math.max(...zs.filter((z) => z < top - 1e-6));
+    assert.ok(Math.abs(top - baseTop - tip * size) < 1e-6, `tip ${tip}: ${top - baseTop} vs ${tip * size}`);
+    assert.ok(Math.abs(2 * top - 2.6 * size) < 1e-6, 'overall length unchanged');
+    const side = plan.die.faces.find((f) => Math.abs(f.normal[2]) < 1e-6);
+    const len = Math.max(...side.poly.map((q) => q[1])) - Math.min(...side.poly.map((q) => q[1]));
+    assert.ok(len < prevFace, 'numbered face shortens as tips grow');
+    prevFace = len;
+    assert.equal(plan.items.length, 4);
+    const r = buildDieMesh(wasm, { ...s, rounding: 0.8 }, font);
+    assert.equal(r.stats.genus, 0);
+  }
+  // Tips can't eat the whole numbered face.
+  const extreme = planLabels(settingsFor('d4crystal', {}, { crystalLength: 1.6, crystalTip: 1.5 }), font);
+  assert.ok(extreme.die.faces.filter((f) => Math.abs(f.normal[2]) < 1e-6).length === 4);
+});
+
 test('general rounding matches the inscribed-sphere method on regular dice', () => {
   for (const t of ['d6', 'd12']) {
     const a = buildDie(t, { size: 18, rounding: 1 });

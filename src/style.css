@@ -89,6 +89,9 @@ button.link { border: 0; background: none; color: var(--accent); cursor: pointer
   .side { border-right: 0; overflow: visible; }
   .legend { display: none; }
   .actions { position: static; } /* exports at the end of the menus, not pinned */
+  /* While typing (keyboard open), the preview shrinks to leave room. */
+  body.typing .stage { height: 22vh; height: 22svh; }
+  .side input, .side select, .side textarea { scroll-margin-top: calc(22vh + 16px); scroll-margin-bottom: 16px; }
   .status { left: 8px; bottom: 8px; max-width: calc(100% - 16px); font-size: 11px; padding: 4px 8px; }
   input[type=number], input[type=text], select { font-size: 16px; } /* stops iOS zooming on focus */
 }

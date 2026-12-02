@@ -31,7 +31,7 @@ D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
   - **Numbers at corners** (read the top).
   - **Numbers at edges** (read the bottom: every visible face shows the roll along its bottom edge).
   - **One number per face.**
-  - **D4 Crystal:** a long square "pencil" with four numbered faces and pointed ends, with adjustable length.
+  - **D4 Crystal:** a long square "pencil" with four numbered faces and pointed ends, with adjustable length and tip height.
 
 ![All dice types](docs/images/dice-lineup.png)
 

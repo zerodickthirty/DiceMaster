@@ -30,13 +30,13 @@ const BUILTIN_FONTS = [
 // edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'labels', 'faceOverrides'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'labels', 'faceOverrides'];
 const UI_KEYS = ['fontKey', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, labels: null, faceOverrides: {} });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, labels: null, faceOverrides: {} });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
@@ -573,8 +573,11 @@ function buildPanel() {
   }
   if (settings.type === 'd4crystal') {
     settings.crystalLength ??= 2.6;
+    settings.crystalTip ??= 0.5;
     bDie.append(num(settings, 'crystalLength', { label: 'Length', min: 1.6, max: 4, step: 0.05, unit: '× w', onChange,
-      hint: 'Overall length as a multiple of the width. The pointed ends take half a width each.' }));
+      hint: 'Overall length, tip to tip, as a multiple of the width.' }));
+    bDie.append(num(settings, 'crystalTip', { label: 'Tip Height', min: 0.05, max: 1.5, step: 0.05, unit: '× w', onChange,
+      hint: 'Height of each pointed (un-numbered) end, as a multiple of the width. Taller tips shorten the numbered faces; overall length stays the same.' }));
   }
 
   // Characters
@@ -1282,6 +1285,44 @@ $('#projectName').oninput = (e) => { settings.projectName = e.target.value; save
 $('#saveProject').onclick = saveProject;
 $('#newProject').onclick = newProject;
 $('#openProject').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openProject(f); };
+
+// ------------------------------------------------- phone keyboard handling --
+// On phones the pinned preview plus the on-screen keyboard leave little room,
+// and the field being edited can end up hidden. While typing, shrink the
+// preview and scroll the field into the space that is actually visible
+// above the keyboard (visualViewport), again whenever the keyboard resizes.
+{
+  const phone = window.matchMedia('(max-width: 760px)');
+  const isTextField = (el) => el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'
+    || (el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'color', 'file', 'button'].includes(el.type)));
+  let active = null;
+  const reveal = () => {
+    if (!active || !phone.matches) return;
+    const vv = window.visualViewport;
+    const viewTop = vv ? vv.offsetTop : 0;
+    const viewBottom = viewTop + (vv ? vv.height : window.innerHeight);
+    const stage = document.querySelector('.stage').getBoundingClientRect();
+    const r = active.getBoundingClientRect();
+    const top = Math.max(stage.bottom, viewTop) + 12;   // just below the pinned preview
+    const bottom = viewBottom - 12;                      // just above the keyboard
+    if (r.top < top) window.scrollBy(0, r.top - top);
+    else if (r.bottom > bottom) window.scrollBy(0, r.bottom - bottom);
+  };
+  document.addEventListener('focusin', (e) => {
+    if (!phone.matches || !isTextField(e.target) || !e.target.closest('.side')) return;
+    active = e.target;
+    document.body.classList.add('typing');
+    // Let the keyboard open and the smaller preview settle, then position.
+    setTimeout(reveal, 60);
+    setTimeout(reveal, 350);
+  });
+  document.addEventListener('focusout', (e) => {
+    if (e.target !== active) return;
+    active = null;
+    setTimeout(() => { if (!active) document.body.classList.remove('typing'); }, 150);
+  });
+  window.visualViewport?.addEventListener('resize', () => setTimeout(reveal, 30));
+}
 
 // ----------------------------------------------------------- drag & drop --
 // Drop a font, an image or a project file anywhere on the app.

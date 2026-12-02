@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   orientationMark: 'underline', // 'none' | 'underline' | 'dot'
   d4Style: 'vertex',     // 'vertex' (corners, read top) | 'edge' (edges, read bottom) | 'face'
   crystalLength: 2.6,    // D4 Crystal overall length, × width
+  crystalTip: 0.5,       // D4 Crystal height of each pointed end, × width
   curveTolerance: 0.005, // mm chord error for glyph curves
   sphereDetail: 8,       // edge-rounding subdivisions per face-pair arc
   labels: null,          // per-face text overrides (array) or null for default

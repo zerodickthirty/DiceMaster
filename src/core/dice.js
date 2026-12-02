@@ -58,11 +58,14 @@ function fibonacciNormals(n) {
 
 /**
  * Crystal D4: a square "pencil" (four long faces) with pyramid tips, at unit
- * width (distance across the long faces = 2). `length` is overall length as
- * a multiple of the width; the tips take half a width each.
+ * width (distance across the long faces = 2). `length` is overall length and
+ * `tip` the height of each pointed end, both as multiples of the width.
+ * Tips are limited so the long faces keep at least a little length.
  */
-function crystalPlanes(length = 2.6) {
-  const w = 1, zt = length, zb = Math.max(zt - 1, 0.25);
+export function crystalPlanes(length = 2.6, tip = 0.5) {
+  const w = 1, zt = length;
+  const h = Math.min(Math.max(tip, 0.05) * 2 * w, zt - 0.1); // tip height in units (width = 2w)
+  const zb = zt - h;
   const planes = [];
   for (const [x, y] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) planes.push({ n: [x, y, 0], d: w });
   for (const sz of [1, -1]) {
@@ -86,7 +89,7 @@ export const DICE = {
     // Rolls along its length; numbers on the four long faces only.
     name: 'D4 Crystal', short: 'D4 Crystal', sides: 4, sizeMeaning: 'width across faces',
     defaultSize: 14, upMode: 'edge', general: true, labelFaces: (f) => Math.abs(f.normal[2]) < 1e-6,
-    planes: (o) => crystalPlanes(o.crystalLength ?? 2.6),
+    planes: (o) => crystalPlanes(o.crystalLength ?? 2.6, o.crystalTip ?? 0.5),
   },
   d6: {
     name: 'D6', short: 'D6', sides: 6, sizeMeaning: 'edge length',
