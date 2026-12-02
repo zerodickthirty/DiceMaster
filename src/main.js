@@ -1,9 +1,10 @@
 import './style.css';
-import { parse } from 'opentype.js';
+import { parse } from 'opentype.js/dist/opentype.mjs';
 import { Viewer } from './viewer.js';
-import { toSTL, to3MF } from './export.js';
-import { DICE } from './core/dice.js';
-import { DEFAULT_SETTINGS, DEFAULT_LAYOUT } from './core/build.js';
+import { toSTL, to3MF, to3MFMulti, stlZip, plateLayout } from './export.js';
+import { DICE, buildDie } from './core/dice.js';
+import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues } from './core/build.js';
+import { localFontsSupported, listLocalFonts, loadLocalFont } from './localfonts.js';
 import { DEFAULT_TRACE, readAsDataURL, traceImage, drawPreview } from './images.js';
 
 import robotoCondensed from '@fontsource/roboto-condensed/files/roboto-condensed-latin-700-normal.woff?url';
@@ -21,82 +22,302 @@ const BUILTIN_FONTS = [
 ];
 
 // ---------------------------------------------------------------- state ----
+// `settings` holds everything shared by the set plus the active die's own
+// fields (DIE_KEYS). Each die in settings.dice keeps its own copy of those;
+// switching dice swaps them in and out, so the rest of the UI only ever
+// edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
-let settings = structuredClone(DEFAULT_SETTINGS);
-settings.fontKey = 'roboto-condensed';
-settings.color = '#e8e4dc';
-settings.ink = '#1f2a44';
-settings.showOverlay = true;
-settings.showWire = false;
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'labels', 'faceOverrides'];
+const UI_KEYS = ['fontKey', 'color', 'ink', 'showOverlay', 'showWire', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
+
+const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', labels: null, faceOverrides: {} });
+
+function freshSettings() {
+  const s = structuredClone(DEFAULT_SETTINGS);
+  Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', showOverlay: true, showWire: false,
+    viewMode: 'single', matchSet: false, projectName: 'My dice set' });
+  s.dice = STANDARD_SET.map(makeDie);
+  s.activeDie = s.dice[s.dice.length - 1].id; // d20
+  Object.assign(s, pick(s.dice[s.dice.length - 1], DIE_KEYS));
+  return s;
+}
+
+/** Fill in anything missing (older saves were a single die, no set). */
+function normalize(s) {
+  const base = freshSettings();
+  const out = { ...base, ...s, layout: { ...DEFAULT_LAYOUT, ...(s.layout || {}) } };
+  out.graphics ||= {};
+  out.glyphs ||= {};
+  out.faceOverrides ||= {};
+  if (!Array.isArray(out.dice) || !out.dice.length) {
+    out.dice = [{ id: newId(), ...pick(out, DIE_KEYS) }];
+  }
+  if (!out.dice.some((d) => d.id === out.activeDie)) out.activeDie = out.dice[0].id;
+  Object.assign(out, pick(out.dice.find((d) => d.id === out.activeDie), DIE_KEYS));
+  return out;
+}
+
+let settings = freshSettings();
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-  if (saved) settings = { ...settings, ...saved, layout: { ...DEFAULT_LAYOUT, ...saved.layout } };
+  if (saved) settings = normalize(saved);
 } catch { /* storage unavailable */ }
-const save = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch { /* ignore */ } };
+
+const activeEntry = () => settings.dice.find((d) => d.id === settings.activeDie);
+/** Copy the active die's fields from `settings` back into its entry. */
+function syncActive() { Object.assign(activeEntry(), pick(settings, DIE_KEYS)); }
+const save = () => { syncActive(); try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch { /* ignore */ } };
 // Source images (for re-tracing) live apart from settings; they can be big.
 let imageSources = {};
 try { imageSources = JSON.parse(localStorage.getItem(IMAGES_KEY) || '{}') || {}; } catch { /* ignore */ }
 const saveImages = () => { try { localStorage.setItem(IMAGES_KEY, JSON.stringify(imageSources)); } catch { /* quota: keep in memory */ } };
-settings.graphics ||= {};
 
 const fontBuffers = new Map(); // key -> ArrayBuffer
-const customFonts = [];        // {key, name}
+const customFonts = [];        // {key, name, source: 'upload'|'local'|'project'}
 let selectedFace = null;
-let lastResult = null;
+const results = new Map();     // dieId -> latest worker result
+let lastResult = null;         // active die's result
 let lastTexts = [];
 let lastContents = [];
 let lastRoundingMax = null;
 
+/** Short display name, numbered when a set has several of one type. */
+function dieName(d) {
+  const same = settings.dice.filter((x) => x.type === d.type);
+  const base = d.type === 'd00' ? 'd%' : d.type;
+  return same.length > 1 ? `${base} #${same.indexOf(d) + 1}` : base;
+}
+
+/** Settings the worker needs for one die: shared settings + that die's own. */
+function dieSettings(entry) {
+  const shared = { ...settings };
+  for (const k of [...UI_KEYS, ...DIE_KEYS]) delete shared[k];
+  const own = entry.id === settings.activeDie ? pick(settings, DIE_KEYS) : pick(entry, DIE_KEYS);
+  return { ...shared, ...own, faceOverrides: own.faceOverrides || {} };
+}
+
 // --------------------------------------------------------------- worker ----
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const sentFonts = new Set();
-let reqId = 0, pending = false, queued = false, lastType = null;
+let reqId = 0;
+let fitNext = true;
+const doneWaiters = new Map(); // request id -> resolve
 
-function requestBuild() {
-  if (pending) { queued = true; return; }
+/**
+ * Ask the worker for meshes. Single view builds the active die; set view
+ * (or `all`) builds every die. All dice are always sent so "match height
+ * across the set" can plan with the whole set either way.
+ */
+function requestBuild({ all = false } = {}) {
   const buf = fontBuffers.get(settings.fontKey);
-  if (!buf) return;
-  pending = true;
-  setStatus('busy', 'Building…');
-  const msg = { id: ++reqId, settings: workerSettings(), fontKey: settings.fontKey };
+  if (!buf) return Promise.resolve(false);
+  syncActive();
+  const id = ++reqId;
+  const jobs = settings.dice.map((d) => ({ dieId: d.id, settings: dieSettings(d) }));
+  const buildAll = all || settings.viewMode === 'set';
+  // Active die first, so the one being edited appears first.
+  const build = buildAll
+    ? [settings.activeDie, ...settings.dice.map((d) => d.id).filter((x) => x !== settings.activeDie)]
+    : [settings.activeDie];
+  setStatus('busy', buildAll && settings.dice.length > 1 ? `Building ${settings.dice.length} dice…` : 'Building…');
+  const msg = { id, jobs, build, fontKey: settings.fontKey, matchSet: settings.matchSet };
   if (!sentFonts.has(settings.fontKey)) { msg.fontBuffer = buf.slice(0); sentFonts.add(settings.fontKey); }
   worker.postMessage(msg);
+  return new Promise((resolve) => doneWaiters.set(id, resolve));
 }
 let debounce = 0;
 function rebuild() { save(); clearTimeout(debounce); debounce = setTimeout(requestBuild, 90); }
 
-function workerSettings() {
-  const { fontKey, color, ink, showOverlay, showWire, ...s } = settings;
-  return s;
-}
-
 worker.onmessage = (e) => {
-  pending = false;
   const r = e.data;
-  if (queued) { queued = false; requestBuild(); }
-  if (!r.ok) { setStatus('err', r.error); return; }
-  lastResult = r;
-  lastTexts = r.texts;
-  lastContents = r.contents || [];
-  lastRoundingMax = r.roundingMax;
-  const fit = lastType !== settings.type;
-  lastType = settings.type;
-  viewer.setMesh(r.positions, r.indices, r.faces, fit, r.triLabel);
-  viewer.setOverlays(r.overlays, settings.showOverlay);
-  const good = r.stats.status === 'NoError' && r.stats.genus === 0;
-  const sizes = r.labels.map((l) => l.scale).filter((s) => s > 0);
+  if (!r.ok) {
+    doneWaiters.get(r.id)?.(false); doneWaiters.delete(r.id);
+    if (r.id === reqId) setStatus('err', r.error);
+    return;
+  }
+  if (r.kind === 'done') {
+    doneWaiters.get(r.id)?.(true); doneWaiters.delete(r.id);
+    if (r.id !== reqId) return;
+    if (fitNext) { viewer.fit(); fitNext = false; }
+    showStatus();
+    return;
+  }
+  if (r.id !== reqId) return; // stale
+  const entry = settings.dice.find((d) => d.id === r.dieId);
+  if (!entry) return;
+  results.set(r.dieId, r);
+  viewer.setDie(r.dieId, r, dieName(entry));
+  if (r.dieId === settings.activeDie) {
+    lastResult = r;
+    lastTexts = r.texts;
+    lastContents = r.contents || [];
+    lastRoundingMax = r.roundingMax;
+    if (fitNext && settings.viewMode !== 'set') { viewer.fit(); fitNext = false; }
+    $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('');
+    const rh = $('#roundingHint');
+    if (rh) rh.textContent = `Up to ${(r.roundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
+    renderFaceChips();
+  }
+  showStatus();
+};
+worker.onerror = (e) => setStatus('err', e.message || 'Worker failed');
+
+function showStatus() {
+  const r = results.get(settings.activeDie);
+  if (!r) return;
+  const good = (x) => x.stats.status === 'NoError' && x.stats.genus === 0;
+  const sizes = r.labels.map((l) => l.scale).filter((x) => x > 0);
   const hmin = Math.min(...sizes), hmax = Math.max(...sizes);
   const hTxt = sizes.length ? (Math.abs(hmax - hmin) < 0.005 ? `${hmin.toFixed(2)} mm` : `${hmin.toFixed(2)}–${hmax.toFixed(2)} mm`) : '—';
-  setStatus(good ? 'ok' : 'err',
-    `${good ? 'Watertight manifold' : `Mesh problem: ${r.stats.status}, genus ${r.stats.genus}`} · ` +
-    `${r.stats.triangles.toLocaleString()} tris · char height ${hTxt} · ${r.stats.ms.toFixed(0)} ms`);
-  $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('');
-  const rh = $('#roundingHint');
-  if (rh) rh.textContent = `Up to ${(r.roundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
-  renderFaceChips();
+  let txt = `${dieName(activeEntry())}: ${good(r) ? 'watertight manifold' : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
+    `${r.stats.triangles.toLocaleString()} tris · char height ${hTxt}${r.stats.cached ? '' : ` · ${r.stats.ms.toFixed(0)} ms`}`;
+  let ok = good(r);
+  if (settings.viewMode === 'set' && settings.dice.length > 1) {
+    const built = settings.dice.map((d) => results.get(d.id)).filter(Boolean);
+    const bad = built.filter((x) => !good(x)).length;
+    ok = ok && bad === 0;
+    txt += ` · set: ${built.length}/${settings.dice.length} built${bad ? `, ${bad} with problems` : ', all watertight'}`;
+  }
+  if (r.setScale > 0 && settings.matchSet) txt += ` · set height ${r.setScale.toFixed(2)} mm`;
+  setStatus(ok ? 'ok' : 'err', txt);
+}
+
+// --------------------------------------------------------------- dice set ----
+function activateDie(id, faceIdx = null) {
+  if (id === settings.activeDie) { selectFace(faceIdx); return; }
+  syncActive();
+  settings.activeDie = id;
+  Object.assign(settings, pick(activeEntry(), DIE_KEYS));
+  const r = results.get(id);
+  lastResult = r || null; lastTexts = r?.texts || []; lastContents = r?.contents || []; lastRoundingMax = r?.roundingMax ?? null;
+  viewer.setActive(id);
+  if (settings.viewMode !== 'set') fitNext = true;
+  selectedFace = faceIdx;
+  buildPanel();
+  viewer.setSelected(faceIdx);
+  rebuild();
+}
+
+function addDice(types) {
+  syncActive();
+  const added = types.map(makeDie);
+  settings.dice.push(...added);
+  viewer.setOrder(settings.dice.map((d) => d.id));
+  fitNext = true;
+  activateDie(added[added.length - 1].id);
+}
+
+function removeDie(id) {
+  if (settings.dice.length < 2) return;
+  syncActive();
+  settings.dice = settings.dice.filter((d) => d.id !== id);
+  results.delete(id);
+  viewer.setOrder(settings.dice.map((d) => d.id));
+  fitNext = true;
+  if (settings.activeDie === id) {
+    settings.activeDie = '';
+    activateDie(settings.dice[0].id);
+  } else { buildPanel(); rebuild(); }
+}
+
+function duplicateDie(id) {
+  syncActive();
+  const src = settings.dice.find((d) => d.id === id);
+  const copy = { ...structuredClone(src), id: newId() };
+  settings.dice.splice(settings.dice.indexOf(src) + 1, 0, copy);
+  viewer.setOrder(settings.dice.map((d) => d.id));
+  fitNext = true;
+  activateDie(copy.id);
+}
+
+function setViewMode(mode) {
+  settings.viewMode = mode;
+  viewer.setMode(mode);
+  fitNext = true;
+  buildPanel();
+  rebuild();
+}
+
+// ------------------------------------------------------------- projects ----
+const b64 = {
+  encode(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  },
+  decode(str) {
+    const bin = atob(str);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  },
 };
-worker.onerror = (e) => { pending = false; setStatus('err', e.message || 'Worker failed'); };
+const slug = (t) => (t || 'dice-set').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'dice-set';
+
+/** Everything needed to reopen this project anywhere, as one JSON file. */
+function saveProject() {
+  syncActive();
+  const fonts = [];
+  if (!BUILTIN_FONTS.some((f) => f.key === settings.fontKey) && fontBuffers.has(settings.fontKey)) {
+    const meta = customFonts.find((f) => f.key === settings.fontKey);
+    fonts.push({ key: settings.fontKey, name: meta?.name || settings.fontKey, data: b64.encode(fontBuffers.get(settings.fontKey)) });
+  }
+  const used = new Set(Object.keys(settings.graphics));
+  const images = Object.fromEntries(Object.entries(imageSources).filter(([id]) => used.has(id)));
+  const project = { app: 'DiceMaster', version: 1, savedAt: new Date().toISOString(), settings, imageSources: images, fonts };
+  download(new Blob([JSON.stringify(project)], { type: 'application/json' }), `${slug(settings.projectName)}.dicemaster.json`);
+  setStatus('ok', `Saved "${settings.projectName}" (${settings.dice.length} dice${fonts.length ? ', font embedded' : ''})`);
+}
+
+async function openProject(file) {
+  try {
+    const project = JSON.parse(await file.text());
+    if (project?.app !== 'DiceMaster' || !project.settings) throw new Error('not a DiceMaster project file');
+    for (const f of project.fonts || []) {
+      const buf = b64.decode(f.data);
+      parse(buf.slice(0));
+      fontBuffers.set(f.key, buf);
+      if (!customFonts.some((c) => c.key === f.key)) customFonts.push({ key: f.key, name: f.name, source: 'project' });
+    }
+    imageSources = { ...imageSources, ...(project.imageSources || {}) };
+    saveImages();
+    settings = normalize(project.settings);
+    if (!BUILTIN_FONTS.some((f) => f.key === settings.fontKey) && !fontBuffers.has(settings.fontKey)) {
+      settings.fontKey = BUILTIN_FONTS[0].key;
+    }
+    await loadFont(settings.fontKey);
+    resetViewForProject();
+    setStatus('ok', `Opened "${settings.projectName}"`);
+  } catch (err) {
+    setStatus('err', `Could not open project: ${err.message}`);
+  }
+}
+
+function newProject() {
+  if (!confirm('Start a new project? Unsaved changes to the current one will be lost (use Save first to keep them).')) return;
+  const keep = { color: settings.color, ink: settings.ink, showOverlay: settings.showOverlay, showWire: settings.showWire };
+  settings = { ...freshSettings(), ...keep };
+  loadFont(settings.fontKey).then(resetViewForProject);
+}
+
+function resetViewForProject() {
+  results.clear();
+  lastResult = null; lastTexts = []; lastContents = [];
+  selectedFace = null;
+  viewer.setOrder([]);
+  viewer.setOrder(settings.dice.map((d) => d.id));
+  viewer.setActive(settings.activeDie);
+  viewer.setMode(settings.viewMode);
+  viewer.setColor(settings.color); viewer.setInk(settings.ink);
+  fitNext = true;
+  buildPanel();
+  rebuild();
+}
 
 // ------------------------------------------------------------------ dom ----
 const $ = (s, el = document) => el.querySelector(s);
@@ -111,7 +332,11 @@ const viewer = new Viewer($('#view'));
 viewer.setColor(settings.color);
 viewer.setInk(settings.ink || '#1f2a44');
 viewer.setWireframe(settings.showWire);
-viewer.onFaceClick = (idx) => selectFace(idx);
+viewer.setOverlays(settings.showOverlay);
+viewer.setOrder(settings.dice.map((d) => d.id));
+viewer.setActive(settings.activeDie);
+viewer.setMode(settings.viewMode);
+viewer.onPick = (dieId, idx) => activateDie(dieId, idx);
 
 // Generic control builders. Each binds to obj[key] and calls onChange.
 function field(label, input, hint) {
@@ -202,9 +427,12 @@ function compass(obj, key, { onChange, label, hint }) {
   }
   return field(label, grid, hint);
 }
+const openState = new Map();
 function section(title, open = true) {
   const d = document.createElement('details');
-  d.open = open;
+  const key = title.replace(/:.*$/, '');
+  d.open = openState.has(key) ? openState.get(key) : open;
+  d.addEventListener('toggle', () => openState.set(key, d.open));
   d.innerHTML = `<summary>${title}</summary>`;
   const body = document.createElement('div');
   body.className = 'body';
@@ -268,8 +496,12 @@ function buildPanel() {
   root.innerHTML = '';
   const onChange = () => rebuild();
 
+  // Dice set
+  const [dSet, bSet] = section('Dice set');
+  renderSet(bSet);
+
   // Die
-  const [dDie, bDie] = section('Die');
+  const [dDie, bDie] = section(`Die: ${dieName(activeEntry())}`);
   bDie.append(
     select(settings, 'type', Object.entries(DICE).map(([k, d]) => [k, d.name]), {
       label: 'Type',
@@ -278,6 +510,8 @@ function buildPanel() {
         settings.labels = null;
         settings.faceOverrides = {};
         selectFace(null);
+        fitNext = settings.viewMode !== 'set';
+        syncActive();
         buildPanel(); rebuild();
       },
     }),
@@ -319,7 +553,7 @@ function buildPanel() {
     } catch (err) { setStatus('err', `Could not read font: ${err.message}`); return; }
     const key = `custom:${file.name}:${file.size}`;
     fontBuffers.set(key, buf);
-    if (!customFonts.some((f) => f.key === key)) customFonts.push({ key, name: file.name });
+    if (!customFonts.some((f) => f.key === key)) customFonts.push({ key, name: file.name, source: 'upload' });
     settings.fontKey = key;
     buildPanel(); rebuild();
   };
@@ -328,7 +562,7 @@ function buildPanel() {
   upLbl.textContent = 'Upload font (.ttf .otf .woff)';
   upLbl.appendChild(up);
   bTxt.append(
-    fontSel, upLbl,
+    fontSel, upLbl, localFontPicker(),
     seg(settings, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange }),
     num(settings, 'depth', { label: settings.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
     num(settings, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
@@ -350,6 +584,10 @@ function buildPanel() {
   const [dFace, bFace] = section('Faces');
   bFace.innerHTML = '<p class="muted">Click a face on the die or below to change its text or image, or give it its own justification and size.</p><div id="faceChips" class="chips"></div><div id="faceEditor"></div><button type="button" id="resetFaces" class="link">Reset all face edits</button>';
   $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
+
+  // Glyphs
+  const [dGly, bGly] = section('Glyphs (whole set)', false);
+  renderGlyphs(bGly);
 
   // Images
   const [dImg, bImg] = section('Images', Object.keys(settings.graphics).length > 0);
@@ -375,13 +613,193 @@ function buildPanel() {
   bV.append(
     field('Die color', color),
     field('Number color (preview only)', ink),
-    check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(lastResult?.overlays, settings.showOverlay); save(); } }),
+    check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
     check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } }),
   );
 
-  root.append(dDie, dTxt, dLay, dFace, dImg, dQ, dV);
+  root.append(dSet, dDie, dTxt, dLay, dFace, dGly, dImg, dQ, dV);
+  $('#projectName').value = settings.projectName || '';
+  renderExportButtons();
   renderFaceChips();
   renderFaceEditor();
+}
+
+function renderSet(body) {
+  body.append(seg(settings, 'viewMode', [['single', 'This die'], ['set', 'Whole set']], {
+    label: 'View', onChange: () => setViewMode(settings.viewMode),
+  }));
+  const list = document.createElement('div');
+  list.className = 'dice-list';
+  for (const d of settings.dice) {
+    const chip = document.createElement('div');
+    chip.className = `die-chip${d.id === settings.activeDie ? ' on' : ''}`;
+    const b = document.createElement('button');
+    b.type = 'button';
+    const entry = d.id === settings.activeDie ? settings : d;
+    b.innerHTML = `<strong>${escapeHtml(dieName(d))}</strong><span>${entry.size} mm</span>`;
+    b.title = `Edit ${dieName(d)}`;
+    b.onclick = () => activateDie(d.id);
+    chip.appendChild(b);
+    if (settings.dice.length > 1) {
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.title = `Remove ${dieName(d)}`;
+      x.onclick = () => removeDie(d.id);
+      chip.appendChild(x);
+    }
+    list.appendChild(chip);
+  }
+  body.appendChild(list);
+  const row = document.createElement('div');
+  row.className = 'row';
+  const add = document.createElement('select');
+  add.innerHTML = '<option value="">Add a die…</option>' + Object.entries(DICE).map(([k, d]) => `<option value="${k}">${d.name}</option>`).join('');
+  add.onchange = () => { if (add.value) addDice([add.value]); };
+  const dup = document.createElement('button');
+  dup.type = 'button'; dup.className = 'link'; dup.textContent = `Duplicate ${dieName(activeEntry())}`;
+  dup.onclick = () => duplicateDie(settings.activeDie);
+  row.append(add, dup);
+  body.appendChild(row);
+  const missing = STANDARD_SET.filter((t) => !settings.dice.some((d) => d.type === t));
+  if (missing.length) {
+    const std = document.createElement('button');
+    std.type = 'button'; std.className = 'link';
+    std.textContent = `Complete the standard set (add ${missing.join(', ')})`;
+    std.onclick = () => addDice(missing);
+    body.appendChild(std);
+  }
+  body.appendChild(check(settings, 'matchSet', {
+    label: 'Match character height across the set',
+    hint: 'Every die uses the same character height: the largest that fits on all of them. Applies to dice with "Same size on all faces".',
+    onChange: () => { rebuild(); },
+  }));
+}
+
+/**
+ * One table for every value in the set. An entry applies wherever that value
+ * appears on any die; a face's own edits still win.
+ */
+function renderGlyphs(body) {
+  syncActive();
+  const rows = new Map(); // key -> { value, label, dice:Set }
+  for (const d of settings.dice) {
+    const die = buildDie(d.type, { size: d.size, d10Height: d.d10Height, rounding: 0 });
+    for (const v of dieValues(die, d)) {
+      const key = glyphKey(d.type, v);
+      if (!rows.has(key)) rows.set(key, { value: v, label: d.type === 'd00' ? `${v}%` : v, dice: new Set(), pct: d.type === 'd00' });
+      rows.get(key).dice.add(dieName(d));
+    }
+  }
+  const sorted = [...rows.entries()].sort(([, a], [, b]) => (a.pct - b.pct) || (+a.value - +b.value) || a.value.localeCompare(b.value));
+  const intro = document.createElement('p');
+  intro.className = 'muted';
+  intro.textContent = 'Change how each value looks on every die at once. Leave a field blank to keep the default. A face\'s own edits (Faces section) still take priority.';
+  body.appendChild(intro);
+  const table = document.createElement('div');
+  table.className = 'glyph-table';
+  table.innerHTML = '<span>Value</span><span>Show as</span><span>Image</span><span>Marker</span><span>Size</span>';
+  const gIds = Object.keys(settings.graphics);
+  const commit = (key, patch) => {
+    const g = { ...(settings.glyphs[key] || {}), ...patch };
+    for (const k of Object.keys(g)) if (g[k] === undefined || g[k] === '' || (k === 'scale' && g[k] === 1)) delete g[k];
+    if (Object.keys(g).length) settings.glyphs[key] = g; else delete settings.glyphs[key];
+    rebuild();
+  };
+  for (const [key, row] of sorted) {
+    const g = settings.glyphs[key] || {};
+    const v = document.createElement('span');
+    v.className = 'glyph-value';
+    v.textContent = row.label;
+    v.title = `On ${[...row.dice].join(', ')}`;
+    const t = document.createElement('input');
+    t.type = 'text'; t.placeholder = row.value; t.value = g.text || '';
+    t.disabled = !!g.graphic;
+    t.oninput = () => commit(key, { text: t.value || undefined });
+    const img = document.createElement('select');
+    img.innerHTML = '<option value="">—</option>' + gIds.map((id) => `<option value="${id}">${escapeHtml(settings.graphics[id].name)}</option>`).join('');
+    img.value = g.graphic || '';
+    img.disabled = !gIds.length;
+    img.title = gIds.length ? 'Use an imported image for this value' : 'Import an image in the Images section first';
+    img.onchange = () => { commit(key, { graphic: img.value || undefined }); t.disabled = !!img.value; };
+    const mk = document.createElement('select');
+    mk.innerHTML = '<option value="">Auto</option><option value="none">None</option><option value="underline">Line</option><option value="dot">Dot</option>';
+    mk.value = g.mark || '';
+    mk.onchange = () => commit(key, { mark: mk.value || undefined });
+    const sz = document.createElement('input');
+    sz.type = 'number'; sz.min = 20; sz.max = 300; sz.step = 5; sz.value = Math.round((g.scale ?? 1) * 100);
+    sz.title = 'Size relative to the other values, in %';
+    sz.onchange = () => { const x = parseFloat(sz.value); if (x > 0) commit(key, { scale: x / 100 }); };
+    table.append(v, t, img, mk, sz);
+  }
+  body.appendChild(table);
+  if (Object.keys(settings.glyphs).length) {
+    const rs = document.createElement('button');
+    rs.type = 'button'; rs.className = 'link';
+    rs.textContent = `Reset all glyphs (${Object.keys(settings.glyphs).length} changed)`;
+    rs.onclick = () => { settings.glyphs = {}; buildPanel(); rebuild(); };
+    body.appendChild(rs);
+  }
+}
+
+let localFaces = null;
+/** "Use a font installed on this computer" (Chrome/Edge desktop). */
+function localFontPicker() {
+  const box = document.createElement('div');
+  box.className = 'local-fonts';
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'link';
+  btn.textContent = 'Use a font installed on this computer';
+  box.appendChild(btn);
+  const render = () => {
+    box.innerHTML = '';
+    const filter = document.createElement('input');
+    filter.type = 'search'; filter.placeholder = `Search ${localFaces.length} installed fonts…`;
+    const sel = document.createElement('select');
+    sel.size = 8;
+    const fill = () => {
+      const q = filter.value.trim().toLowerCase();
+      const list = localFaces.filter((f) => !q || f.fullName.toLowerCase().includes(q)).slice(0, 400);
+      sel.innerHTML = list.map((f) => `<option value="${escapeHtml(f.postscriptName)}">${escapeHtml(f.fullName)}</option>`).join('');
+    };
+    filter.oninput = fill;
+    fill();
+    sel.onchange = async () => {
+      const face = localFaces.find((f) => f.postscriptName === sel.value);
+      if (!face) return;
+      try {
+        setStatus('busy', `Loading ${face.fullName}…`);
+        await useLocalFont(face);
+        buildPanel(); rebuild();
+      } catch (err) { setStatus('err', `Could not use ${face.fullName}: ${err.message}`); }
+    };
+    box.append(field('Installed fonts', filter), sel);
+  };
+  btn.onclick = async () => {
+    if (!localFontsSupported()) {
+      box.innerHTML = '<p class="muted small">This browser can\'t list installed fonts (Chrome and Edge on desktop can). Use "Upload font" with the font file instead: on Windows, fonts are in C:\\Windows\\Fonts; on macOS, open Font Book and choose Show in Finder.</p>';
+      return;
+    }
+    try {
+      localFaces ||= await listLocalFonts();
+      if (!localFaces.length) throw new Error('no fonts were shared (permission denied?)');
+      render();
+    } catch (err) { setStatus('err', `Installed fonts unavailable: ${err.message}`); }
+  };
+  if (localFaces) render();
+  return box;
+}
+
+async function useLocalFont(face) {
+  const key = `local:${face.postscriptName}`;
+  if (!fontBuffers.has(key)) fontBuffers.set(key, await loadLocalFont(face));
+  if (!customFonts.some((f) => f.key === key)) customFonts.push({ key, name: face.fullName, source: 'local' });
+  settings.fontKey = key;
+}
+
+function renderExportButtons() {
+  const set = settings.dice.length > 1;
+  $('#exportSet').hidden = !set;
+  $('#export3mf').textContent = set ? `3MF (${dieName(activeEntry())})` : 'Export 3MF';
+  $('#exportStl').textContent = set ? `STL (${dieName(activeEntry())})` : 'Export STL';
 }
 
 function renderFaceChips() {
@@ -459,6 +877,11 @@ function renderFaceEditor() {
       label: 'Marker', onChange: () => { ov.mark = m.mark === 'auto' ? undefined : m.mark; commit(); },
     }));
   }
+
+  const sc = { pct: Math.round((ov.scale ?? 1) * 100) };
+  el.appendChild(num(sc, 'pct', { label: 'Size on this face', min: 20, max: 300, step: 5, unit: '%',
+    hint: 'Relative to the other faces (100% = normal). Still never crosses the edge margin.',
+    onChange: () => { ov.scale = sc.pct === 100 ? undefined : sc.pct / 100; commit(); } }));
 
   // Placement for this face. Only settings that differ from the global
   // placement are stored, so later global changes still flow through.
@@ -596,6 +1019,15 @@ function renderImages(body) {
 // ---------------------------------------------------------------- fonts ----
 async function loadFont(key) {
   if (fontBuffers.has(key)) return;
+  if (key.startsWith('local:') && localFontsSupported()) {
+    // Reopen an installed font from a previous visit (no prompt if the
+    // permission was already granted).
+    try {
+      const ps = key.slice(6);
+      const [face] = (await window.queryLocalFonts({ postscriptNames: [ps] })).map((f) => ({ postscriptName: f.postscriptName, fullName: f.fullName, data: f }));
+      if (face) { await useLocalFont(face); return; }
+    } catch { /* fall through to the default font */ }
+  }
   const f = BUILTIN_FONTS.find((x) => x.key === key);
   if (!f) { settings.fontKey = BUILTIN_FONTS[0].key; return loadFont(settings.fontKey); }
   const res = await fetch(f.url);
@@ -610,20 +1042,59 @@ function download(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-const baseName = () => `${settings.type}-${settings.size}mm`;
+const baseName = () => `${slug(settings.projectName)}-${dieName(activeEntry()).replace(/[^a-z0-9]+/gi, '')}-${settings.size}mm`;
 $('#exportStl').onclick = () => lastResult && download(toSTL(lastResult.positions, lastResult.indices), `${baseName()}.stl`);
 $('#export3mf').onclick = () => lastResult && download(to3MF(lastResult.positions, lastResult.indices, baseName()), `${baseName()}.3mf`);
+
+/** Build anything not yet built, then hand back every die's mesh. */
+async function setMeshes() {
+  syncActive();
+  if (settings.dice.some((d) => !results.has(d.id)) || settings.viewMode !== 'set') {
+    const ok = await requestBuild({ all: true });
+    if (!ok) throw new Error('build failed');
+  }
+  return settings.dice.map((d) => ({ name: `${dieName(d)}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9%-]+/gi, ''), ...results.get(d.id) }));
+}
+$('#exportSet3mf').onclick = async () => {
+  try {
+    const objs = plateLayout(await setMeshes());
+    download(to3MFMulti(objs), `${slug(settings.projectName)}-set.3mf`);
+    showStatus();
+  } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
+};
+$('#exportSetStl').onclick = async () => {
+  try {
+    download(await stlZip(await setMeshes()), `${slug(settings.projectName)}-set-stl.zip`);
+    showStatus();
+  } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
+};
 $('#resetAll').onclick = () => {
-  const keep = { fontKey: settings.fontKey, color: settings.color, ink: settings.ink, showOverlay: settings.showOverlay, showWire: settings.showWire, graphics: settings.graphics };
+  if (!confirm('Reset placement, character and edge settings to defaults? Your dice, face edits, glyphs and images are kept.')) return;
+  const keepKeys = [...UI_KEYS, ...DIE_KEYS, 'graphics', 'glyphs'];
+  const keep = pick(settings, keepKeys);
   settings = { ...structuredClone(DEFAULT_SETTINGS), ...keep };
   selectFace(null);
   buildPanel(); rebuild();
 };
 
+// -------------------------------------------------------------- project bar --
+$('#projectName').oninput = (e) => { settings.projectName = e.target.value; save(); };
+$('#saveProject').onclick = saveProject;
+$('#newProject').onclick = newProject;
+$('#openProject').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openProject(f); };
+
 // ----------------------------------------------------------------- boot ----
-if (!settings.fontKey.startsWith('custom:') || !fontBuffers.has(settings.fontKey)) {
-  if (settings.fontKey.startsWith('custom:')) settings.fontKey = BUILTIN_FONTS[0].key;
-}
 buildPanel();
-loadFont(settings.fontKey).then(requestBuild).catch((e) => setStatus('err', `Font load failed: ${e.message}`));
-window.__dicemaster = { get settings() { return settings; }, rebuild, selectFace, viewer, get result() { return lastResult; } };
+loadFont(settings.fontKey)
+  .catch(() => { settings.fontKey = BUILTIN_FONTS[0].key; return loadFont(settings.fontKey); })
+  .then(() => {
+    if (!fontBuffers.has(settings.fontKey)) {
+      const missing = settings.fontKey;
+      settings.fontKey = BUILTIN_FONTS[0].key;
+      setStatus('err', `Font "${missing.replace(/^\w+:/, '')}" isn't available in this browser session; using ${BUILTIN_FONTS[0].name}. Open the project file to restore it.`);
+      return loadFont(settings.fontKey).then(() => buildPanel());
+    }
+    buildPanel();
+  })
+  .then(() => rebuild());
+window.__dicemaster = { get settings() { return settings; }, rebuild, selectFace, viewer, activateDie, setViewMode, addDice, saveProject, openProject, get result() { return lastResult; }, results };

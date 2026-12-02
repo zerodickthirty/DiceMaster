@@ -92,3 +92,26 @@ button.link { border: 0; background: none; color: var(--accent); cursor: pointer
 button.link:disabled { color: var(--muted); cursor: default; }
 button.link.danger { color: var(--err); }
 .face-head b { color: var(--accent); font-weight: 600; }
+
+.project-bar { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.project-bar input { flex: 1; min-width: 0; font-weight: 600; }
+.project-bar button:not(.link), .project-bar .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
+.dice-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.die-chip { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.die-chip.on { border-color: var(--accent); background: var(--accent-soft); }
+.die-chip button { border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.die-chip button:first-child { display: flex; flex-direction: column; align-items: flex-start; padding: 5px 8px; line-height: 1.2; }
+.die-chip button:first-child span { font-size: 11px; color: var(--muted); }
+.die-chip.on strong { color: var(--accent); }
+.die-chip .x { padding: 0 7px; color: var(--muted); border-left: 1px solid var(--line); }
+.die-chip .x:hover { color: var(--err); }
+.row select { flex: 1; min-width: 0; }
+.glyph-table { display: grid; grid-template-columns: 44px 1fr 1fr 64px 54px; gap: 4px 5px; align-items: center; font-size: 12px; }
+.glyph-table > span:nth-child(-n+5) { color: var(--muted); font-size: 11px; }
+.glyph-table input, .glyph-table select { padding: 3px 4px; font-size: 12px; }
+.glyph-value { font-weight: 700; text-align: center; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 0; }
+.local-fonts { display: flex; flex-direction: column; gap: 6px; }
+.local-fonts select[size] { padding: 2px; }
+.export-set { display: flex; gap: 6px; align-items: center; width: 100%; flex-wrap: wrap; }
+.actions .export-set button { padding: 6px 10px; }

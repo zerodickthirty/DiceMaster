@@ -24,6 +24,27 @@ d4, d6, d8, d10, d00 (percentile), d12 and d20.
 
 ![All dice types](docs/images/dice-lineup.png)
 
+### Whole dice sets, glyphs in one place, and project files
+A project is a **set** of dice. Each die keeps its own type, size and face edits, while font,
+placement, edges, depth, draft, glyphs and images are shared. Switch to **Whole set** to see every
+die side by side, and click any die to edit it. Use **Match character height across the set** to
+give every die the same height: the largest that fits all of them.
+
+The **Glyphs** table lists every value used anywhere in the set (0–20, plus 00%–90% for the
+percentile die). In one place you can:
+- replace a value's text, or use an imported image instead,
+- set its 6/9 marker,
+- scale its size relative to the others.
+
+A change applies on every die where that value appears, and a single face's own edits still take
+priority.
+
+**Save** downloads a `.dicemaster.json` file with all dice, face edits, glyphs, images and any
+custom font embedded. **Open** restores it anywhere. Export one die as 3MF or STL, or the whole set
+as a 3MF print plate (one part per die, laid out flat) or a ZIP of STLs.
+
+![Whole set view and glyph table](docs/images/set-and-glyphs.png)
+
 ### Precise character placement
 Every face has an allowed area: the flat face inset by an edge margin you choose. Labels are
 fitted to the real outlines of the characters, not font metrics, so they never cross that margin.
@@ -49,7 +70,7 @@ Requested sizes only shrink when they'd cross the margin, and you're told when t
 - Centering on the visible ink or on the cap height.
 - Stroke-weight adjustment.
 - Automatic underline or dot markers for 6/9-style ambiguous labels.
-- Five bundled fonts, or upload your own (.ttf, .otf, .woff).
+- Five bundled fonts, **fonts installed on your computer** (Chrome and Edge on desktop, after you grant permission; collection files such as .ttc are supported), or upload a font file (.ttf, .otf, .woff).
 
 ### Per-face justification and overrides
 Click any face to change its text, or give it its own placement, direction, size and rotation.
@@ -159,6 +180,7 @@ src/core/dice.js    polyhedra, face frames, label numbering
 src/core/draft.js   exact drafted (tapered) extrusions
 src/core/trace.js   raster → vector tracing (marching squares, simplification)
 src/images.js       image decoding / coverage / preview (browser side)
+src/localfonts.js   installed fonts (Local Font Access API, .ttc extraction)
 src/core/build.js   planning + manifold CSG
 src/worker.js       runs builds off the main thread
 src/viewer.js       three.js preview

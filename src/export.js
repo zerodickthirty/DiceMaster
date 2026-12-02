@@ -84,21 +84,39 @@ function zip(files) {
 }
 
 export function to3MF(positions, indices, name = 'die') {
+  return to3MFMulti([{ name, positions, indices, offset: [0, 0, 0] }]);
+}
+
+/**
+ * Several objects in one 3MF, each placed by a build-item transform (so the
+ * mesh data itself stays untouched). Slicers open this as one plate with
+ * separate, individually selectable parts.
+ */
+export function to3MFMulti(objects) {
   const enc = new TextEncoder();
   const fmt = (x) => (Math.round(x * 1e6) / 1e6).toString();
-  const verts = [];
-  for (let i = 0; i < positions.length; i += 3) {
-    verts.push(`<vertex x="${fmt(positions[i])}" y="${fmt(positions[i + 1])}" z="${fmt(positions[i + 2])}"/>`);
-  }
-  const tris = [];
-  for (let i = 0; i < indices.length; i += 3) {
-    tris.push(`<triangle v1="${indices[i]}" v2="${indices[i + 1]}" v3="${indices[i + 2]}"/>`);
-  }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const res = [];
+  const items = [];
+  objects.forEach((o, k) => {
+    const id = k + 1;
+    const verts = [];
+    for (let i = 0; i < o.positions.length; i += 3) {
+      verts.push(`<vertex x="${fmt(o.positions[i])}" y="${fmt(o.positions[i + 1])}" z="${fmt(o.positions[i + 2])}"/>`);
+    }
+    const tris = [];
+    for (let i = 0; i < o.indices.length; i += 3) {
+      tris.push(`<triangle v1="${o.indices[i]}" v2="${o.indices[i + 1]}" v3="${o.indices[i + 2]}"/>`);
+    }
+    res.push(`<object id="${id}" name="${esc(o.name)}" type="model"><mesh><vertices>${verts.join('')}</vertices><triangles>${tris.join('')}</triangles></mesh></object>`);
+    const [x, y, z] = o.offset || [0, 0, 0];
+    items.push(`<item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${fmt(x)} ${fmt(y)} ${fmt(z)}"/>`);
+  });
   const model = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
 <metadata name="Application">DiceMaster</metadata>
-<resources><object id="1" name="${name}" type="model"><mesh><vertices>${verts.join('')}</vertices><triangles>${tris.join('')}</triangles></mesh></object></resources>
-<build><item objectid="1"/></build>
+<resources>${res.join('')}</resources>
+<build>${items.join('')}</build>
 </model>`;
   const rels = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
@@ -109,4 +127,35 @@ export function to3MF(positions, indices, name = 'die') {
     { name: '_rels/.rels', data: enc.encode(rels) },
     { name: '3D/3dmodel.model', data: enc.encode(model) },
   ]);
+}
+
+/** A zip of individual STL files: [{ name, positions, indices }]. */
+export async function stlZip(objects) {
+  const files = [];
+  for (const o of objects) {
+    files.push({ name: `${o.name}.stl`, data: new Uint8Array(await toSTL(o.positions, o.indices).arrayBuffer()) });
+  }
+  return new Blob([await zip(files).arrayBuffer()], { type: 'application/zip' });
+}
+
+/**
+ * Lay dice out flat on a print bed: a grid, each die resting at z = 0
+ * (its lowest point), with `gap` mm between bounding boxes.
+ */
+export function plateLayout(objects, gap = 5) {
+  const boxes = objects.map((o) => {
+    const p = o.positions;
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) {
+      mn[k] = Math.min(mn[k], p[i + k]); mx[k] = Math.max(mx[k], p[i + k]);
+    }
+    return { mn, mx };
+  });
+  const cols = Math.ceil(Math.sqrt(objects.length));
+  const cell = Math.max(...boxes.map((b) => Math.max(b.mx[0] - b.mn[0], b.mx[1] - b.mn[1]))) + gap;
+  return objects.map((o, i) => {
+    const b = boxes[i];
+    const cx = (i % cols) * cell, cy = Math.floor(i / cols) * cell;
+    return { ...o, offset: [cx - (b.mn[0] + b.mx[0]) / 2, cy - (b.mn[1] + b.mx[1]) / 2, -b.mn[2]] };
+  });
 }

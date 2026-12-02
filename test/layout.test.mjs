@@ -266,4 +266,63 @@ test('per-face partial override: only the overridden key differs', () => {
   assert.equal(f1.Li.mode, 'center');
 });
 
+test('glyph table: replaces text, scales size, face edit wins, applies to d4 corners', () => {
+  const glyphs = { 20: { text: 'XX' }, 1: { scale: 0.5 }, 7: { mark: 'dot' }, 3: { text: 'III' } };
+  const s = settingsFor('d20', { mode: 'box', sizeMode: 'fit', uniform: true }, { glyphs, faceOverrides: {} });
+  const plan = planLabels(s, font);
+  const by = (v) => plan.items.find((it) => it.inst.value === v);
+  assert.equal(by('20').inst.text, 'XX');
+  assert.equal(by('7').opts.mark, 'dot');
+  assert.ok(Math.abs(by('1').scale - by('2').scale * 0.5) < 1e-9, 'scale 0.5 relative to uniform');
+  const fi = plan.values.indexOf('3');
+  const s2 = { ...s, faceOverrides: { [fi]: { text: 'three' } } };
+  assert.equal(planLabels(s2, font).items.find((it) => it.fi === fi).inst.text, 'three');
+  const d4 = planLabels(settingsFor('d4', {}, { d4Style: 'vertex', glyphs: { 3: { text: 'C' } } }), font);
+  assert.equal(d4.items.filter((it) => it.inst.text === 'C').length, 3);
+});
+
+test('glyph table image: value rendered as graphic on every die that has it', () => {
+  const size = 120;
+  const g = traceField(ringImage(size, 50, 20), size, size, { smooth: 1 });
+  for (const type of ['d6', 'd20']) {
+    const s = settingsFor(type, {}, { graphics: { gem: { name: 'gem', ...g } }, glyphs: { 6: { graphic: 'gem' } } });
+    const plan = planLabels(s, font);
+    assert.equal(plan.items.filter((it) => it.inst.graphic).length, 1, type);
+    const r = buildDieMesh(wasm, s, font);
+    assert.equal(r.stats.genus, 0);
+  }
+});
+
+test('d00 glyph keys are separate from plain numbers', () => {
+  const s = settingsFor('d00', {}, { glyphs: { 20: { text: 'XX' }, 'd00:20': { text: 'P' } } });
+  const plan = planLabels(s, font);
+  assert.equal(plan.items.find((it) => it.inst.value === '20').inst.text, 'P');
+});
+
+test('setScale caps uniform height so a set can match', () => {
+  const a = planLabels(settingsFor('d6', { mode: 'box', sizeMode: 'fit' }), font);
+  const b = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fit' }), font);
+  const cap = Math.min(a.uniformBase, b.uniformBase);
+  const a2 = planLabels(settingsFor('d6', { mode: 'box', sizeMode: 'fit' }, { setScale: cap }), font);
+  assert.ok(a2.items.every((it) => Math.abs(it.scale - cap) < 1e-9));
+  assert.ok(a.uniformBase > cap * 1.5, 'd6 alone would be much bigger');
+});
+
+{
+  const { ttcFonts, postScriptName } = await import('../src/localfonts.js');
+  const ttcPath = '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc';
+  let buf = null;
+  try { const b = readFileSync(ttcPath); buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); } catch { /* not installed */ }
+  test('ttc extraction', () => {
+    if (!buf) { console.log('     (skipped: no .ttc on this system)'); return; }
+    const subs = ttcFonts(buf);
+    assert.ok(subs.length >= 2);
+    const names = subs.map((sb) => postScriptName(parse(sb)));
+    assert.equal(new Set(names).size, subs.length, names.join(','));
+    const f = parse(subs[1]);
+    const lbl = planLabels(settingsFor('d6'), f);
+    assert.ok(lbl.items.length === 6);
+  });
+}
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

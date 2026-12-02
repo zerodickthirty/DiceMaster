@@ -1,12 +1,21 @@
 // Geometry worker: runs manifold-3d off the main thread.
+//
+// A request carries one job per die. Results are cached by the die's full
+// settings, so editing one die (or toggling between single and set view)
+// only rebuilds what changed. Dice are posted back one at a time so the
+// viewer fills in progressively, and a newer request abandons an older one
+// between dice.
 import Module from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
-import { parse } from 'opentype.js';
-import { buildDieMesh } from './core/build.js';
+import { parse } from 'opentype.js/dist/opentype.mjs';
+import { buildDieMesh, planLabels } from './core/build.js';
 import { v3 } from './core/dice.js';
 
 let wasmPromise = null;
 const fonts = new Map();
+const cache = new Map(); // key -> result (kept small, LRU-ish)
+const CACHE_MAX = 24;
+let latest = 0;
 
 function getWasm() {
   if (!wasmPromise) {
@@ -41,28 +50,69 @@ function overlays(plan) {
   return { regions: new Float32Array(regions), boxes: new Float32Array(boxes) };
 }
 
+function build(wasm, settings, font) {
+  const t0 = performance.now();
+  const r = buildDieMesh(wasm, settings, font);
+  const ms = performance.now() - t0;
+  const { plan } = r;
+  return {
+    positions: r.positions, indices: r.indices, triLabel: r.triLabel,
+    stats: { ...r.stats, ms },
+    warnings: plan.warnings,
+    faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u })),
+    labels: plan.items.map((it) => ({ face: it.fi, text: it.inst.text, scale: it.scale })),
+    texts: plan.texts, values: plan.values, contents: plan.contents,
+    roundingMax: plan.die.roundingMax, rounding: plan.die.rounding,
+    overlays: overlays(plan),
+  };
+}
+
+const yieldToQueue = () => new Promise((r) => setTimeout(r, 0));
+
 self.onmessage = async (e) => {
-  const { id, settings, fontKey, fontBuffer } = e.data;
+  // jobs: every die in the set (used for matching sizes); build: ids to
+  // actually build (defaults to all).
+  const { id, jobs, build: buildIds, fontKey, fontBuffer, matchSet } = e.data;
+  latest = Math.max(latest, id);
   try {
     const wasm = await getWasm();
     if (fontBuffer && !fonts.has(fontKey)) fonts.set(fontKey, parse(fontBuffer));
     const font = fonts.get(fontKey);
     if (!font) throw new Error('Font not loaded');
-    const t0 = performance.now();
-    const r = buildDieMesh(wasm, settings, font);
-    const ms = performance.now() - t0;
-    const ov = overlays(r.plan);
-    const faces = r.plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin }));
-    const labels = r.plan.items.map((it) => ({ face: it.fi, text: it.inst.text, scale: it.scale }));
-    self.postMessage({
-      id, ok: true,
-      positions: r.positions, indices: r.indices, triLabel: r.triLabel,
-      stats: { ...r.stats, ms },
-      warnings: r.plan.warnings,
-      faces, labels, texts: r.plan.texts, contents: r.plan.contents,
-      roundingMax: r.plan.die.roundingMax, rounding: r.plan.die.rounding,
-      overlays: ov,
-    }, [r.positions.buffer, r.indices.buffer, r.triLabel.buffer, ov.regions.buffer, ov.boxes.buffer]);
+
+    // Matching character height across a set: plan every die first (cheap,
+    // no CSG) and cap all of them at the smallest uniform height.
+    let setScale = 0;
+    if (matchSet && jobs.length > 1) {
+      const bases = jobs.map((j) => planLabels({ ...j.settings, setScale: 0 }, font).uniformBase).filter((b) => b > 0);
+      if (bases.length) setScale = Math.min(...bases);
+    }
+    const toBuild = buildIds ? buildIds.map((d) => jobs.find((j) => j.dieId === d)).filter(Boolean) : jobs;
+    for (const job of toBuild) {
+      await yieldToQueue();
+      if (id < latest) return; // superseded
+      const settings = { ...job.settings, setScale };
+      const key = `${fontKey}|${JSON.stringify(settings)}`;
+      let res = cache.get(key);
+      const cached = !!res;
+      if (!res) {
+        res = build(wasm, settings, font);
+        cache.set(key, res);
+        if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+      } else {
+        cache.delete(key); cache.set(key, res); // refresh LRU position
+      }
+      // Post copies: cached buffers must stay usable for the next request.
+      const out = {
+        ...res,
+        positions: res.positions.slice(), indices: res.indices.slice(), triLabel: res.triLabel.slice(),
+        overlays: { regions: res.overlays.regions.slice(), boxes: res.overlays.boxes.slice() },
+        stats: { ...res.stats, cached },
+      };
+      self.postMessage({ id, ok: true, kind: 'die', dieId: job.dieId, setScale, ...out },
+        [out.positions.buffer, out.indices.buffer, out.triLabel.buffer, out.overlays.regions.buffer, out.overlays.boxes.buffer]);
+    }
+    self.postMessage({ id, ok: true, kind: 'done', setScale });
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err?.message || err) });
   }

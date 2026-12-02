@@ -10,13 +10,23 @@
     <aside class="side">
       <header>
         <h1>DiceMaster</h1>
-        <p class="muted">Printable dice with precise character layout</p>
+        <div class="project-bar">
+          <input id="projectName" type="text" aria-label="Project name" placeholder="Project name" />
+          <button type="button" id="saveProject" title="Download this project (all dice, glyphs, images and custom font) as a .dicemaster.json file">Save</button>
+          <label class="btn" title="Open a .dicemaster.json project file">Open<input id="openProject" type="file" accept=".json,application/json" hidden /></label>
+          <button type="button" id="newProject" class="link">New</button>
+        </div>
       </header>
       <div id="controls"></div>
       <ul id="warnings" class="warnings"></ul>
       <div class="actions">
         <button type="button" id="export3mf" class="primary">Export 3MF</button>
         <button type="button" id="exportStl">Export STL</button>
+        <div id="exportSet" class="export-set" hidden>
+          <span class="muted small">Whole set:</span>
+          <button type="button" id="exportSet3mf" class="primary">3MF plate</button>
+          <button type="button" id="exportSetStl">STLs (.zip)</button>
+        </div>
         <button type="button" id="resetAll" class="link">Reset settings</button>
       </div>
     </aside>

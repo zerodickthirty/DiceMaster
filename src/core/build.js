@@ -42,9 +42,25 @@ export const DEFAULT_SETTINGS = {
   sphereDetail: 8,       // edge-rounding subdivisions per face-pair arc
   labels: null,          // per-face text overrides (array) or null for default
   layout: { ...DEFAULT_LAYOUT },
-  faceOverrides: {},     // { [faceIndex]: partial layout + {text, mark, graphic} }
+  faceOverrides: {},     // { [faceIndex]: partial layout + {text, mark, graphic, scale} }
+  glyphs: {},            // set-wide, per value: { [value]: { text, graphic, mark, scale } }
+  setScale: 0,           // when > 0, caps the uniform base height (match a whole set)
   graphics: {},          // { [id]: { name, contours (normalized), aspect } }
 };
+
+/**
+ * Key for a value in the set-wide glyph table. Percentile values ("20" on a
+ * d00 means 20%) get their own keys so they don't collide with plain numbers.
+ */
+export function glyphKey(type, value) {
+  return type === 'd00' ? `d00:${value}` : String(value);
+}
+
+/** Values a die shows, in face order (d4 corner style: its corner numbers). */
+export function dieValues(die, settings) {
+  if (settings.type === 'd4' && settings.d4Style === 'vertex') return ['1', '2', '3', '4'];
+  return settings.labels && settings.labels.length === die.faces.length ? settings.labels : defaultLabels(die);
+}
 
 /** Edge radius actually used. */
 export function effectiveRounding(settings) {
@@ -150,10 +166,9 @@ function layoutFor(settings, faceIdx) {
 export function planLabels(settings, font) {
   const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings) });
   const graphics = settings.graphics || {};
-  const graphicFor = (fi) => {
-    const id = settings.faceOverrides[fi]?.graphic;
-    return id && graphics[id]?.contours?.length ? graphics[id] : null;
-  };
+  const glyphs = settings.glyphs || {};
+  const faceOv = (fi) => settings.faceOverrides?.[fi] || {};
+  const gfxById = (id) => (id && graphics[id]?.contours?.length ? graphics[id] : null);
   const texts = settings.labels && settings.labels.length === die.faces.length
     ? settings.labels
     : defaultLabels(die);
@@ -163,17 +178,29 @@ export function planLabels(settings, font) {
   }
   const items = []; // one per label instance
 
-  const allTexts = die.faces.map((_, i) => settings.faceOverrides[i]?.text ?? texts[i]);
+  /**
+   * What to draw for a value. Precedence: this face's own edits, then the
+   * set-wide glyph table entry for the value, then the value itself.
+   */
+  const resolve = (value, ov = {}) => {
+    const g = glyphs[glyphKey(settings.type, value)] || {};
+    const graphic = ov.graphic ? gfxById(ov.graphic)
+      : ov.text != null ? null
+        : gfxById(g.graphic);
+    const text = ov.text ?? (typeof g.text === 'string' && g.text !== '' ? g.text : value);
+    return { value, text, graphic, mark: ov.mark ?? g.mark, scale: ov.scale ?? g.scale ?? 1 };
+  };
+
   const vertexStyle = settings.type === 'd4' && settings.d4Style === 'vertex';
   const d4v = vertexStyle ? d4VertexLabels(die) : null;
+  const resolved = die.faces.map((_, i) => resolve(texts[i], faceOv(i)));
+  const allTexts = resolved.map((r) => r.text);
 
   die.faces.forEach((face, fi) => {
     const L = layoutFor(settings, fi);
     const flat = face.flat;
     const centroid = polygonCentroid(flat);
-    const instances = [];
-    const gfx = graphicFor(fi);
-    if (gfx) {
+    const justifyDir = () => {
       let direction = directionVector(L.direction);
       if (L.mode === 'justify' && L.snapCorner) {
         const ci = nearestCorner(flat, direction);
@@ -181,35 +208,33 @@ export function planLabels(settings, font) {
         const l = Math.hypot(d[0], d[1]);
         direction = [d[0] / l, d[1] / l];
       }
-      instances.push({ text: gfx.name || 'image', graphic: gfx, cornerIdx: null, direction, L });
-    } else if (vertexStyle) {
-      d4v[fi].forEach((txt, ci) => {
-        const ov = settings.faceOverrides[fi]?.cornerTexts?.[ci];
+      return direction;
+    };
+    const instances = [];
+    const r = resolved[fi];
+    if (vertexStyle && !faceOv(fi).graphic) {
+      d4v[fi].forEach((value, ci) => {
+        const rc = resolve(value, { text: faceOv(fi).cornerTexts?.[ci] });
         const dir = sub(flat[ci], centroid);
         const l = Math.hypot(dir[0], dir[1]);
         instances.push({
-          text: ov ?? txt, cornerIdx: ci, direction: [dir[0] / l, dir[1] / l],
+          ...rc, text: rc.graphic ? (rc.graphic.name || 'image') : rc.text,
+          cornerIdx: ci, direction: [dir[0] / l, dir[1] / l],
           // Vertex-style d4 numbers always point at their corner.
           L: { ...L, mode: 'justify', orient: 'toward' },
         });
       });
+    } else if (r.graphic) {
+      instances.push({ ...r, text: r.graphic.name || 'image', cornerIdx: null, direction: justifyDir(), L });
     } else {
-      const text = allTexts[fi];
-      if (text == null || text === '') return;
-      let direction = directionVector(L.direction);
-      if (L.mode === 'justify' && L.snapCorner) {
-        const ci = nearestCorner(flat, direction);
-        const d = sub(flat[ci], centroid);
-        const l = Math.hypot(d[0], d[1]);
-        direction = [d[0] / l, d[1] / l];
-      }
+      if (r.text == null || r.text === '') return;
       // A lone label may use the whole face; only shared faces get cells.
-      instances.push({ text, cornerIdx: null, direction, L });
+      instances.push({ ...r, cornerIdx: null, direction: justifyDir(), L });
     }
 
     for (const inst of instances) {
       const { L: Li } = inst;
-      const mark = inst.graphic ? 'none' : (settings.faceOverrides[fi]?.mark
+      const mark = inst.graphic ? 'none' : (inst.mark
         ?? (needsOrientationMark(inst.text, vertexStyle ? [] : allTexts) ? settings.orientationMark : 'none'));
       const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.003 };
       const base = inst.graphic ? buildGraphicLabel(inst.graphic) : buildLabel(font, inst.text, opts);
@@ -223,25 +248,34 @@ export function planLabels(settings, font) {
         mode: Li.mode, margin: Li.margin, offset: [Li.offsetX, Li.offsetY],
         direction: inst.direction, cornerIdx: inst.cornerIdx, centerOn: Li.centerOn,
       };
-      let analysis = analyzeLabel(flat, label, lopts);
+      const analysis = analyzeLabel(flat, label, lopts);
       if (analysis.fit <= 0) {
         warnings.push(`Face ${fi + 1}: no room for "${inst.text}" (${analysis.reason || 'margin too large'})`);
       }
-      items.push({ face, fi, inst, Li, opts, ang, label, lopts, analysis });
+      const g = Math.max(0.05, +inst.scale || 1);
+      items.push({ face, fi, inst, Li, opts, ang, label, lopts, analysis, g });
     }
   });
 
-  // Decide scales. Fit mode targets the largest size that fits; fixed mode
-  // uses the requested height but shrinks when it would cross the margin.
-  const desired = (it) => (it.Li.sizeMode === 'fit' ? it.analysis.fit * it.Li.fill : it.Li.size);
+  // Decide scales. Each label has a relative size g (from the glyph table or
+  // a face edit). Sizes are worked out as a "base" height that g multiplies:
+  //  - fixed: base = requested height
+  //  - fit:   base = largest that fits (g > 1 can't exceed the space)
+  // Uniform labels share one base: the largest every one of them can take.
+  // settings.setScale caps that base so a whole set can match.
+  const baseWant = (it) => (it.Li.sizeMode === 'fit'
+    ? (it.analysis.fit * it.Li.fill) / Math.max(it.g, 1)
+    : it.Li.size);
   const uniformItems = items.filter((it) => it.Li.uniform);
-  const uniformScale = uniformItems.length
-    ? Math.min(...uniformItems.map((it) => Math.min(desired(it), it.analysis.fit)))
+  let uniformBase = uniformItems.length
+    ? Math.min(...uniformItems.map((it) => Math.min(baseWant(it), it.analysis.fit / it.g)))
     : 0;
+  const ownUniformBase = uniformBase;
+  if (settings.setScale > 0 && uniformBase > settings.setScale) uniformBase = settings.setScale;
   for (const it of items) {
-    const want = desired(it);
-    let s = it.Li.uniform ? uniformScale : Math.min(want, it.analysis.fit);
-    if (it.Li.sizeMode === 'fixed' && s < want - 1e-6) {
+    const want = baseWant(it) * it.g;
+    const s = it.Li.uniform ? uniformBase * it.g : Math.min(want, it.analysis.fit);
+    if (it.Li.sizeMode === 'fixed' && s < want - 1e-6 && !(settings.setScale > 0 && it.Li.uniform && ownUniformBase * it.g >= want - 1e-6)) {
       it.shrunk = true;
     }
     it.scale = s;
@@ -257,12 +291,14 @@ export function planLabels(settings, font) {
   if (shrunk.length) {
     const min = Math.min(...shrunk.map((it) => it.scale));
     warnings.push(
-      `Requested ${items[0].Li.size} mm characters don't fit inside the margin on ${new Set(shrunk.map((s) => s.fi)).size} face(s); ` +
+      `Requested ${items[0].Li.size} mm characters don't fit inside the margin on ${new Set(shrunk.map((x) => x.fi)).size} face(s); ` +
       `reduced to ${min.toFixed(2)} mm${items[0].Li.uniform ? ' on all faces (uniform)' : ''}.`,
     );
   }
-  const contents = die.faces.map((_, i) => (graphicFor(i) ? { graphic: graphicFor(i).name } : { text: allTexts[i] }));
-  return { die, items, warnings, texts: allTexts, contents };
+  const contents = resolved.map((r, i) => (vertexStyle && !faceOv(i).graphic
+    ? { text: d4v[i].join(' ') }
+    : r.graphic ? { graphic: r.graphic.name } : { text: r.text }));
+  return { die, items, warnings, texts: allTexts, values: texts, contents, uniformBase: ownUniformBase };
 }
 
 /**
