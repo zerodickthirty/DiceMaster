@@ -31,7 +31,7 @@ const BUILTIN_FONTS = [
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'labels', 'faceOverrides', 'overrides'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderInset', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['fontKey', 'presets', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
@@ -39,7 +39,7 @@ const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, labels: null, faceOverrides: {}, overrides: {} });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {} });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
@@ -742,7 +742,7 @@ function buildPanel() {
     rf.appendChild(hintEl);
     bDie.append(rf);
   }
-  if (settings.type === 'd10' || settings.type === 'd00') {
+  if (['d10', 'd00', 'd14', 'd16'].includes(settings.type)) {
     bDie.append(num(settings, 'd10Height', { label: 'Pole height', min: 1.1, max: 2.6, step: 0.01, unit: '×', onChange,
       hint: 'Apex height relative to ring radius. 1.809 is the dual of a uniform antiprism.' }));
   }
@@ -755,7 +755,23 @@ function buildPanel() {
       label: 'D4 Numbering', onChange: () => { selectFace(null); buildPanel(); rebuild(); },
       hint: 'Corners: the number at the top point is the roll. Edges: the number along the bottom edge of each visible face is the roll. One per face: the number on the face that lands down (or up) is the roll.' }));
   }
-  if (settings.type === 'd4crystal') {
+  if (settings.type === 'dbarrel') {
+    settings.barrelSides ??= 6;
+    bDie.append(num(settings, 'barrelSides', { label: 'Number of sides', min: 3, max: 20, step: 1, unit: '', onChange: () => {
+      settings.labels = null; settings.faceOverrides = {}; selectFace(null); onChange(); },
+      hint: 'How many numbered faces run along the barrel. Changing it renumbers the faces.' }));
+  }
+  if (settings.type === 'd2') {
+    settings.coinThickness ??= 0.16;
+    bDie.append(num(settings, 'coinThickness', { label: 'Thickness', min: 0.04, max: 0.5, step: 0.01, unit: '× d', onChange,
+      hint: 'Thickness as a fraction of the diameter (0.16 on a 25 mm coin = 4 mm thick).' }));
+  }
+  if (settings.type === 'd7') {
+    settings.prismHeight ??= 0.62;
+    bDie.append(num(settings, 'prismHeight', { label: 'Height', min: 0.2, max: 1.5, step: 0.01, unit: '× w', onChange,
+      hint: 'Distance between the two pentagon ends, as a multiple of the width. Around 0.62 lands on an end about as often as on each side (it varies with the surface).' }));
+  }
+  if (['d4crystal', 'd3', 'dbarrel'].includes(settings.type)) {
     settings.crystalLength ??= 2.6;
     settings.crystalTip ??= 0.5;
     bDie.append(num(settings, 'crystalLength', { label: 'Length', min: 1.6, max: 4, step: 0.05, unit: '× w', onChange,

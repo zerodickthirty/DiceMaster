@@ -17,14 +17,14 @@ const v3 = {
 };
 export { v3 };
 
-function d10Verts(h) {
-  // Pentagonal trapezohedron: poles at ±h, alternating ring at ±c.
-  // c is chosen so each kite is planar.
-  const c36 = Math.cos(Math.PI / 5);
+function d10Verts(h, n = 5) {
+  // n-gonal trapezohedron (2n kite faces; n = 5 is the D10): poles at ±h,
+  // alternating ring at ±c. c is chosen so each kite is planar.
+  const c36 = Math.cos(Math.PI / n);
   const c = (h * (1 - c36)) / (1 + c36);
   const v = [[0, 0, h], [0, 0, -h]];
-  for (let i = 0; i < 10; i++) {
-    const a = (i * Math.PI) / 5;
+  for (let i = 0; i < 2 * n; i++) {
+    const a = (i * Math.PI) / n;
     v.push([Math.cos(a), Math.sin(a), i % 2 === 0 ? c : -c]);
   }
   return v;
@@ -62,14 +62,15 @@ function fibonacciNormals(n) {
  * `tip` the height of each pointed end, both as multiples of the width.
  * Tips are limited so the long faces keep at least a little length.
  */
-export function crystalPlanes(length = 2.6, tip = 0.5) {
+export function crystalPlanes(length = 2.6, tip = 0.5, sides = 4) {
   const w = 1, zt = length;
   const h = Math.min(Math.max(tip, 0.05) * 2 * w, zt - 0.1); // tip height in units (width = 2w)
   const zb = zt - h;
   const planes = [];
-  for (const [x, y] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) planes.push({ n: [x, y, 0], d: w });
+  const around = Array.from({ length: sides }, (_, k) => [Math.cos((2 * Math.PI * k) / sides), Math.sin((2 * Math.PI * k) / sides)]);
+  for (const [x, y] of around) planes.push({ n: [x, y, 0], d: w });
   for (const sz of [1, -1]) {
-    for (const [x, y] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    for (const [x, y] of around) {
       // Plane through the tip (0,0,±zt) and the base edge at distance w, z = ±zb.
       const n = v3.norm([x * (zt - zb), y * (zt - zb), sz * w]);
       planes.push({ n, d: v3.dot(n, [x * w, y * w, sz * zb]) });
@@ -78,8 +79,52 @@ export function crystalPlanes(length = 2.6, tip = 0.5) {
   return planes;
 }
 
+/** Prism: `sides` faces around plus two ends at ±halfHeight (unit radius). */
+function prismPlanes(sides, halfHeight) {
+  const planes = [];
+  for (let k = 0; k < sides; k++) {
+    const a = (2 * Math.PI * k) / sides + Math.PI / 2;
+    planes.push({ n: [Math.cos(a), Math.sin(a), 0], d: 1 });
+  }
+  planes.push({ n: [0, 0, 1], d: halfHeight }, { n: [0, 0, -1], d: halfHeight });
+  return planes;
+}
+
+/** All distinct signed permutations of a coordinate triple, as unit normals. */
+function signedPerms(t, evenOnly = false) {
+  const perms = evenOnly ? [[0, 1, 2], [1, 2, 0], [2, 0, 1]]
+    : [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const out = [];
+  for (const p of perms) for (let m = 0; m < 8; m++) {
+    const v = p.map((i, j) => t[i] * ((m >> j) & 1 ? -1 : 1));
+    const n = v3.norm(v);
+    if (!out.some((q) => v3.dot(q, n) > 1 - 1e-9)) out.push(n);
+  }
+  return out;
+}
+
+const sideFaces = (f) => Math.abs(f.normal[2]) < 1e-6;
+
 // name: shown in the type menu; short: chips, 3D labels, headings, files.
 export const DICE = {
+  d2: {
+    // A coin: numbers on the two faces; the rim is a many-sided prism.
+    name: 'D2 (Coin)', short: 'D2', sides: 2, sizeMeaning: 'diameter',
+    defaultSize: 25, upMode: 'edge', general: true, labelFaces: (f) => Math.abs(f.normal[2]) > 0.999,
+    planes: (o) => prismPlanes(48, Math.max(0.04, o.coinThickness ?? 0.16)),
+  },
+  d3: {
+    // Rolling triangular barrel with pointed ends: lands on one of 3 sides.
+    name: 'D3 (Barrel)', short: 'D3', sides: 3, sizeMeaning: 'twice the axis-to-face distance',
+    defaultSize: 14, upMode: 'edge', general: true, labelFaces: sideFaces,
+    planes: (o) => crystalPlanes(o.crystalLength ?? 2.6, o.crystalTip ?? 0.5, 3),
+  },
+  dbarrel: {
+    // Long die with any number of sides (rolls along its length).
+    name: 'Barrel (Any Number of Sides)', short: 'Barrel', sides: 6, sizeMeaning: 'twice the axis-to-face distance',
+    defaultSize: 14, upMode: 'edge', general: true, labelFaces: sideFaces, readAlong: true,
+    planes: (o) => crystalPlanes(o.crystalLength ?? 2.6, o.crystalTip ?? 0.5, Math.round(Math.min(20, Math.max(3, o.barrelSides ?? 6)))),
+  },
   d4: {
     name: 'D4', short: 'D4', sides: 4, sizeMeaning: 'edge length',
     defaultSize: 20, upMode: 'vertex',
@@ -99,6 +144,13 @@ export const DICE = {
       for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) v.push([x, y, z]);
       return v;
     },
+  },
+  d7: {
+    // Pentagonal prism: five sides and two ends (not perfectly fair, the
+    // common design).
+    name: 'D7 (Pentagonal Prism)', short: 'D7', sides: 7, sizeMeaning: 'twice the axis-to-face distance',
+    defaultSize: 18, upMode: 'edge', general: true,
+    planes: (o) => prismPlanes(5, Math.max(0.2, o.prismHeight ?? 0.62)),
   },
   d8: {
     name: 'D8', short: 'D8', sides: 8, sizeMeaning: 'distance across faces',
@@ -130,6 +182,16 @@ export const DICE = {
       return v;
     },
   },
+  d14: {
+    name: 'D14', short: 'D14', sides: 14, sizeMeaning: 'distance across faces',
+    defaultSize: 18, upMode: 'vertex',
+    verts: (o) => d10Verts(o.d10Height ?? 1.809, 7),
+  },
+  d16: {
+    name: 'D16', short: 'D16', sides: 16, sizeMeaning: 'distance across faces',
+    defaultSize: 18, upMode: 'vertex',
+    verts: (o) => d10Verts(o.d10Height ?? 1.809, 8),
+  },
   d20: {
     name: 'D20', short: 'D20', sides: 20, sizeMeaning: 'distance across faces',
     defaultSize: 20, upMode: 'vertex',
@@ -140,6 +202,18 @@ export const DICE = {
     name: 'D20 Spindown', short: 'D20 Spindown', sides: 20, sizeMeaning: 'distance across faces',
     defaultSize: 20, upMode: 'vertex', numbering: 'spindown',
     verts: icosaVerts,
+  },
+  d24: {
+    // Tetrakis hexahedron: 24 identical triangles.
+    name: 'D24', short: 'D24', sides: 24, sizeMeaning: 'distance across faces',
+    defaultSize: 22, upMode: 'vertex',
+    planes: () => signedPerms([0, 1, 2]).map((n) => ({ n, d: 1 })),
+  },
+  d30: {
+    // Rhombic triacontahedron: 30 identical rhombi.
+    name: 'D30', short: 'D30', sides: 30, sizeMeaning: 'distance across faces',
+    defaultSize: 24, upMode: 'vertex',
+    planes: () => [...signedPerms([0, 0, PHI], true), ...signedPerms([0.5, PHI / 2, (PHI * PHI) / 2], true)].map((n) => ({ n, d: 1 })),
   },
   d100: {
     // A ball of 100 flat faces, all tangent to one sphere (no perfectly fair
@@ -308,7 +382,10 @@ export function buildDie(type, opts = {}) {
     const ref = upReference(n);
     const rel = f.verts3.map((p) => v3.sub(p, origin));
     let upDir;
-    if (def.upMode === 'vertex') {
+    if (def.readAlong && Math.abs(n[2]) < 1e-6) {
+      // Long narrow faces: numbers read along the length (up = around).
+      upDir = v3.cross([0, 0, 1], n);
+    } else if (def.upMode === 'vertex') {
       upDir = rel.reduce((best, p) => (v3.dot(v3.norm(p), ref) > v3.dot(v3.norm(best), ref) ? p : best));
     } else {
       const mids = rel.map((p, i) => v3.mul(v3.add(p, rel[(i + 1) % rel.length]), 0.5));
@@ -442,7 +519,33 @@ export function defaultLabels(die) {
     spindownOrder(faces).forEach((fi, k) => { labels[fi] = values[n - 1 - k]; });
     return labels;
   }
-  if (faces.every((f) => f.opposite >= 0)) {
+  // Pair each face with the one facing most nearly the other way (exactly
+  // opposite on symmetric dice; the D16 has no exact opposites).
+  const opp = faces.map((f) => f.opposite);
+  if (opp.some((j) => j < 0)) {
+    // Each face may pair with any face that is (one of) its most opposite;
+    // find a perfect matching (Kuhn's algorithm; n is small).
+    const dot = (i, j) => v3.dot(faces[i].normal, faces[j].normal);
+    const cand = faces.map((_, i) => {
+      const m = Math.min(...faces.map((__, j) => (j === i ? 2 : dot(i, j))));
+      return faces.map((__, j) => j).filter((j) => j !== i && dot(i, j) <= m + 1e-6);
+    });
+    opp.fill(-1);
+    const tryAug = (i, seen) => {
+      for (const j of cand[i]) {
+        if (seen.has(j)) continue;
+        seen.add(j);
+        if (opp[j] < 0 || tryAug(opp[j], seen)) { opp[j] = i; return true; }
+      }
+      return false;
+    };
+    // Match "upper" faces (by a stable order) to the rest.
+    const upper = [...faces.keys()].filter((i) => faces[i].normal[2] > 1e-9 || (Math.abs(faces[i].normal[2]) <= 1e-9 && i < cand[i][0]));
+    for (const i of upper) tryAug(i, new Set());
+    for (let j = 0; j < n; j++) if (opp[j] >= 0) opp[opp[j]] = j;
+  }
+  const mutual = opp.every((j, i) => j >= 0 && opp[j] === i && v3.dot(faces[i].normal, faces[j].normal) < -0.85);
+  if (mutual && n % 2 === 0) {
     // Walk faces in a stable order; pair each with its opposite.
     const order = [...faces.keys()].sort((a, b) => {
       const fa = faces[a].normal, fb = faces[b].normal;
@@ -452,7 +555,7 @@ export function defaultLabels(die) {
     for (const i of order) {
       if (labels[i] !== null) continue;
       labels[i] = values[lo++];
-      labels[faces[i].opposite] = values[hi--];
+      labels[opp[i]] = values[hi--];
     }
   } else {
     faces.forEach((f, i) => { labels[i] = values[i]; });

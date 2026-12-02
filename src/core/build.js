@@ -48,6 +48,9 @@ export const DEFAULT_SETTINGS = {
   d4Style: 'vertex',     // 'vertex' (corners, read top) | 'edge' (edges, read bottom) | 'face'
   crystalLength: 2.6,    // D4 Crystal overall length, × width
   crystalTip: 0.5,       // D4 Crystal height of each pointed end, × width
+  barrelSides: 6,        // Barrel: number of numbered sides
+  coinThickness: 0.16,   // D2: thickness × diameter
+  prismHeight: 0.62,     // D7: end-to-end height × width
   curveTolerance: 0.005, // mm chord error for glyph curves
   sphereDetail: 8,       // edge-rounding subdivisions per face-pair arc
   labels: null,          // per-face text overrides (array) or null for default
