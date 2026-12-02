@@ -410,6 +410,88 @@ async function openProject(file) {
   }
 }
 
+// ----------------------------------------------------------- share link ----
+// The whole set, deflated and base64url-encoded into the URL's #fragment
+// (never sent to a server). Custom fonts are too big to include; dice using
+// one fall back to the default font when opened elsewhere.
+const SHARE_PREFIX = '#set=';
+const b64url = {
+  encode: (bytes) => b64.encode(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  decode: (t) => new Uint8Array(b64.decode(t.replace(/-/g, '+').replace(/_/g, '/'))),
+};
+async function deflate(text, mode) {
+  const stream = new Blob([text]).stream().pipeThrough(new (mode === 'in' ? CompressionStream : DecompressionStream)('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function shareLink() {
+  syncActive();
+  const snap = JSON.parse(JSON.stringify(settings));
+  for (const k of ['presets', 'showOverlay', 'showWire', 'showCore', 'editScope', 'autoLookAtFace']) delete snap[k];
+  // Only the images actually in use.
+  const used = new Set();
+  const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'graphic' && typeof v === 'string') used.add(v); else scan(v); } };
+  scan(snap.faceOverrides); scan(snap.glyphs); snap.dice.forEach((d) => scan(d.faceOverrides));
+  snap.graphics = Object.fromEntries(Object.entries(snap.graphics || {}).filter(([id]) => used.has(id)));
+  const json = JSON.stringify({ app: 'DiceMaster', v: 1, settings: snap });
+  const packed = typeof CompressionStream === 'function' ? 'z' + b64url.encode(await deflate(json, 'in')) : 'j' + b64url.encode(new TextEncoder().encode(json));
+  return `${location.origin}${location.pathname}${SHARE_PREFIX}${packed}`;
+}
+
+async function shareProject() {
+  try {
+    const url = await shareLink();
+    const custom = new Set([settings.fontKey, ...settings.dice.map(fontKeyOf)].filter((k) => !BUILTIN_FONTS.some((f) => f.key === k)));
+    const fontNote = custom.size ? ' Custom fonts aren\'t included: those dice will use the default font unless the font is added there.' : '';
+    const sizeNote = url.length > 30000 ? ' It\'s long (images make links big); some apps may cut it off, so Save a project file if it fails.' : '';
+    let copied = false;
+    try { await navigator.clipboard.writeText(url); copied = true; } catch { /* clipboard blocked */ }
+    if (!copied && navigator.share) { try { await navigator.share({ title: settings.projectName, url }); copied = true; } catch { /* cancelled */ } }
+    if (!copied) prompt('Copy this link:', url);
+    setStatus('ok', `${copied ? 'Link copied' : 'Link ready'} (${(url.length / 1024).toFixed(1)} KB).${fontNote}${sizeNote}`);
+  } catch (err) {
+    setStatus('err', `Could not make a link: ${err.message}`);
+  }
+}
+
+/** On startup: open a set passed in the URL, then tidy the address bar. */
+async function openSharedLink() {
+  if (!location.hash.startsWith(SHARE_PREFIX)) return false;
+  const raw = location.hash.slice(SHARE_PREFIX.length);
+  history_replace();
+  try {
+    const bytes = b64url.decode(raw.slice(1));
+    const json = raw[0] === 'z' ? new TextDecoder().decode(await deflate(bytes, 'out')) : new TextDecoder().decode(bytes);
+    const data = JSON.parse(json);
+    if (data?.app !== 'DiceMaster' || !data.settings) throw new Error('not a DiceMaster link');
+    const hadWork = !!localStorage.getItem(STORAGE_KEY);
+    if (hadWork && !confirm(`Open the shared dice set "${data.settings.projectName || 'Untitled'}"? It replaces the set you have open (Save it first to keep it).`)) return false;
+    const keepView = pick(settings, ['showOverlay', 'showWire', 'autoLookAtFace', 'editScope']);
+    settings = normalize({ ...data.settings, ...keepView });
+    // Fonts this browser doesn't have: fall back to the default.
+    let missing = false;
+    if (!BUILTIN_FONTS.some((f) => f.key === settings.fontKey) && !fontBuffers.has(settings.fontKey) && !settings.fontKey.startsWith('local:')) { settings.fontKey = BUILTIN_FONTS[0].key; missing = true; }
+    for (const d of settings.dice) {
+      const k = d.overrides?.fontKey;
+      if (k && !BUILTIN_FONTS.some((f) => f.key === k) && !fontBuffers.has(k) && !k.startsWith('local:')) { delete d.overrides.fontKey; missing = true; }
+    }
+    Object.assign(settings, pick(activeEntry(), DIE_KEYS));
+    save();
+    setTimeout(() => { history.reset(); setStatus('ok', `Opened shared set "${settings.projectName}"${missing ? ' (a custom font wasn\'t included in the link, so the default font is used)' : ''}`); }, 0);
+    return true;
+  } catch (err) {
+    setTimeout(() => setStatus('err', `Could not open the shared link: ${err.message}`), 0);
+    return false;
+  }
+}
+// A link pasted into a tab that already has DiceMaster open only changes the #.
+window.addEventListener('hashchange', async () => {
+  if (await openSharedLink()) { await loadFont(settings.fontKey); resetViewForProject(); }
+});
+function history_replace() {
+  try { window.history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
+}
+
 function newProject() {
   if (!confirm('Start a new project? Unsaved changes to the current one will be lost (use Save first to keep them).')) return;
   const keep = { color: settings.color, ink: settings.ink, showOverlay: settings.showOverlay, showWire: settings.showWire };
@@ -1789,6 +1871,7 @@ document.addEventListener('keydown', (e) => {
 });
 $('#saveProject').onclick = saveProject;
 $('#newProject').onclick = newProject;
+$('#shareProject').onclick = shareProject;
 $('#openProject').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openProject(f); };
 
 // ------------------------------------------------- phone keyboard handling --
@@ -1865,6 +1948,7 @@ savedFonts()
       if (!customFonts.some((c) => c.key === f.key)) customFonts.push({ key: f.key, name: f.name, source: 'saved' });
     }
   })
+  .then(() => openSharedLink())
   .then(() => loadFont(settings.fontKey))
   .catch(() => { settings.fontKey = BUILTIN_FONTS[0].key; return loadFont(settings.fontKey); })
   .then(() => {
