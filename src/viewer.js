@@ -181,6 +181,7 @@ export class Viewer {
 
   setMode(mode) {
     const changed = mode !== this.mode;
+    if (changed) this.resetOrbitUp();
     this.mode = mode;
     this.layout();
     if (changed) {
@@ -312,14 +313,34 @@ export class Viewer {
   setSelected(idx) { this.selected = idx; this.updateHighlight(); }
 
   updateHighlight() {
-    if (this.highlight) { this.highlight.parent?.remove(this.highlight); this.highlight = null; }
+    if (this.highlight) {
+      this.highlight.parent?.remove(this.highlight);
+      this.highlight.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+      this.highlight = null;
+    }
     const it = this.active;
     const f = it?.faces?.[this.selected];
     if (!f || !it.group.visible) return;
-    const n = new THREE.Vector3(...f.normal);
-    const o = new THREE.Vector3(...f.origin).addScaledVector(n, 0.6);
-    this.highlight = new THREE.ArrowHelper(n, o, 4, 0xffb000, 1.2, 0.8);
-    it.group.add(this.highlight);
+    // Outline + light tint over the selected face's flat area (visible from
+    // any angle, including straight on).
+    const n = new THREE.Vector3(...f.normal), u = new THREE.Vector3(...f.u);
+    const v = f.v ? new THREE.Vector3(...f.v) : new THREE.Vector3().crossVectors(n, u);
+    const o = new THREE.Vector3(...f.origin).addScaledVector(n, 0.04);
+    const poly = f.flat?.length >= 3 ? f.flat : null;
+    const g = new THREE.Group();
+    if (poly) {
+      const pts = poly.map(([x, y]) => o.clone().addScaledVector(u, x).addScaledVector(v, y));
+      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0xffa000, depthTest: false, transparent: true, opacity: 0.95 }));
+      line.renderOrder = 5;
+      const tri = [];
+      for (let i = 1; i < pts.length - 1; i++) tri.push(pts[0], pts[i], pts[i + 1]);
+      const fill = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(tri),
+        new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }));
+      g.add(fill, line);
+    }
+    this.highlight = g;
+    it.group.add(g);
   }
 
   // -------------------------------------------------------------- picking --
@@ -342,6 +363,65 @@ export class Viewer {
       if (s > best) { best = s; idx = i; }
     });
     this.onPick(dieId, idx);
+  }
+
+  /**
+   * Turn the camera to look straight at a face of the active die, with its
+   * numbers upright (the face's "up" axis becomes screen-up). Animated; the
+   * orbit controls then rotate around that new up direction.
+   */
+  lookAtFace(idx, ms = 550) {
+    const it = this.active;
+    const f = it?.faces?.[idx];
+    if (!f || !it.group.visible) return;
+    const n = new THREE.Vector3(...f.normal);
+    const u = new THREE.Vector3(...f.u);
+    const up = new THREE.Vector3().crossVectors(n, u).normalize(); // face v axis
+    const center = it.group.position.clone();
+    const target = new THREE.Vector3(...f.origin).add(center);
+    const fov = (this.camera.fov * Math.PI) / 180;
+    const fitR = it.radius / Math.sin(fov / 2) / Math.min(1, this.camera.aspect);
+    const dist = fitR * 1.05;
+    const from = {
+      pos: this.camera.position.clone(), target: this.controls.target.clone(), up: this.camera.up.clone(),
+    };
+    const toPos = target.clone().addScaledVector(n, dist);
+    const qFrom = new THREE.Quaternion(), qTo = new THREE.Quaternion();
+    const basis = (eye, tgt, upv) => new THREE.Matrix4().lookAt(eye, tgt, upv);
+    qFrom.setFromRotationMatrix(basis(from.pos, from.target, from.up));
+    qTo.setFromRotationMatrix(basis(toPos, target, up));
+    const d0 = from.pos.distanceTo(from.target);
+    const start = performance.now();
+    cancelAnimationFrame(this._lookAnim);
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / ms);
+      const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2; // ease in-out
+      const q = qFrom.clone().slerp(qTo, e);
+      const tgt = from.target.clone().lerp(target, e);
+      const d = d0 + (dist - d0) * e;
+      // Camera looks along -Z of its rotation; place it behind the target.
+      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      this.camera.position.copy(tgt).addScaledVector(back, d);
+      this.camera.up.copy(new THREE.Vector3(0, 1, 0).applyQuaternion(q));
+      this.controls.target.copy(tgt);
+      this.camera.lookAt(tgt);
+      if (t < 1) this._lookAnim = requestAnimationFrame(step);
+      else this.setOrbitUp(up);
+    };
+    this._lookAnim = requestAnimationFrame(step);
+  }
+
+  /** Make the orbit controls rotate around `up` (keeps dragging smooth). */
+  setOrbitUp(up) {
+    this.camera.up.copy(up);
+    this.controls._quat.setFromUnitVectors(this.camera.up, new THREE.Vector3(0, 1, 0));
+    this.controls._quatInverse.copy(this.controls._quat).invert();
+    this.controls.update();
+  }
+
+  /** Back to the normal world "up" (Z), e.g. before framing the whole set. */
+  resetOrbitUp() {
+    if (this.camera.up.distanceTo(new THREE.Vector3(0, 0, 1)) > 1e-6) this.setOrbitUp(new THREE.Vector3(0, 0, 1));
   }
 
   /** World-space layout of every die, for exporting a set as one plate. */

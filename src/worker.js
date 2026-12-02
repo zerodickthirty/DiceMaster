@@ -59,7 +59,7 @@ function build(wasm, settings, font) {
     positions: r.positions, indices: r.indices, triLabel: r.triLabel, core: r.core,
     stats: { ...r.stats, ms },
     warnings: plan.warnings,
-    faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u })),
+    faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u, v: f.v, flat: f.flat })),
     labels: plan.items.map((it) => ({ face: it.fi, text: it.inst.text, scale: it.scale })),
     texts: plan.texts, values: plan.values, contents: plan.contents, faceNames: plan.faceNames,
     roundingMax: plan.die.roundingMax, rounding: plan.die.rounding,

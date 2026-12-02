@@ -31,7 +31,7 @@ const BUILTIN_FONTS = [
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'labels', 'faceOverrides'];
-const UI_KEYS = ['fontKey', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['fontKey', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -41,7 +41,7 @@ const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d1
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
   Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', showOverlay: true, showWire: false,
-    viewMode: 'single', matchSet: false, projectName: 'My dice set' });
+    viewMode: 'single', matchSet: false, projectName: 'My dice set', autoLookAtFace: true });
   s.dice = STANDARD_SET.map(makeDie);
   s.activeDie = s.dice[s.dice.length - 1].id; // d20
   Object.assign(s, pick(s.dice[s.dice.length - 1], DIE_KEYS));
@@ -54,6 +54,7 @@ function normalize(s) {
   const out = { ...base, ...s, layout: { ...DEFAULT_LAYOUT, ...(s.layout || {}) } };
   out.graphics ||= {};
   out.glyphs ||= {};
+  out.autoLookAtFace ??= true;
   out.core = { ...DEFAULT_SETTINGS.core, ...(s.core || {}) };
   out.faceOverrides ||= {};
   if (!Array.isArray(out.dice) || !out.dice.length) {
@@ -83,7 +84,7 @@ const save = () => {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -751,6 +752,8 @@ function buildPanel() {
     field('Number color (preview only)', ink),
     check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
     check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } }),
+    check(settings, 'autoLookAtFace', { label: 'Turn to a face when selected', onChange: () => save(),
+      hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
   );
 
   root.append(dSet, dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dQ, dV);
@@ -1037,9 +1040,12 @@ function renderFaceChips() {
   });
 }
 
-function selectFace(idx) {
+function selectFace(idx, { look = true } = {}) {
+  const changed = idx !== selectedFace;
   selectedFace = idx;
   viewer.setSelected(idx);
+  // Turn to face it (unless switched off in View).
+  if (look && changed && idx != null && settings.autoLookAtFace !== false && settings.viewMode !== 'set') viewer.lookAtFace(idx);
   renderFaceChips();
   renderFaceEditor();
   const imgBody = document.querySelector('#imageUpload')?.closest('.body');
@@ -1062,6 +1068,11 @@ function renderFaceEditor() {
   const head = document.createElement('div');
   head.className = 'face-head';
   head.innerHTML = `<strong>${faceLabel(i)}</strong>`;
+  const lookBtn = document.createElement('button');
+  lookBtn.type = 'button'; lookBtn.className = 'link'; lookBtn.textContent = 'Look at Face';
+  lookBtn.title = 'Turn the view to look straight at this face';
+  lookBtn.onclick = () => viewer.lookAtFace(i);
+  head.appendChild(lookBtn);
   const close = document.createElement('button');
   close.type = 'button'; close.className = 'link'; close.textContent = 'Done';
   close.onclick = () => selectFace(null);
