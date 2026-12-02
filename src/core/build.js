@@ -27,8 +27,15 @@ export const DEFAULT_LAYOUT = {
 export const DEFAULT_SETTINGS = {
   type: 'd20',
   size: 20,
-  edges: 'rounded',      // 'rounded' | 'sharp'
+  edges: 'rounded',      // 'rounded' | 'sharp' | 'chamfer'
   rounding: 0.8,         // mm edge fillet radius (when rounded)
+  chamfer: 0.6,          // mm bevel width on each face (when chamfered)
+  engraveStyle: 'standard', // 'standard' | 'vgroove' | 'outline'
+  vAngle: 30,            // degrees from vertical, each V-groove wall
+  outlineWidth: 0.45,    // mm line width of outline (hollow) characters
+  border: 'none',        // 'none' | 'line' | 'double': ring around each face
+  borderWidth: 0.3,      // mm
+  borderInset: 0.4,      // mm from the face's flat edge to the border
   d10Height: 1.809,
   style: 'engrave',      // 'engrave' | 'emboss'
   depth: 0.6,            // mm
@@ -71,7 +78,20 @@ export function dieValues(die, settings) {
 
 /** Edge radius actually used. */
 export function effectiveRounding(settings) {
-  return settings.edges === 'sharp' ? 0 : Math.max(0, settings.rounding || 0);
+  return settings.edges === 'rounded' || !settings.edges ? Math.max(0, settings.rounding || 0) : 0;
+}
+
+/** Bevel width used (0 unless edges are chamfered). */
+export function effectiveChamfer(settings) {
+  return settings.edges === 'chamfer' ? Math.max(0, settings.chamfer || 0) : 0;
+}
+
+/** How far in from the flat edge a face border reaches (0 = no border). */
+export function borderReach(settings) {
+  if (!settings.border || settings.border === 'none') return 0;
+  const w = Math.max(0.1, settings.borderWidth || 0);
+  const rings = settings.border === 'double' ? 2 : 1;
+  return Math.max(0, settings.borderInset || 0) + w * (2 * rings - 1);
 }
 
 /** Mat4 (column-major) taking face-frame coordinates to die coordinates. */
@@ -120,7 +140,7 @@ function roundedBodyPoints(die, r, detail) {
 function dropSlivers(Manifold, m, keep) {
   const parts = m.decompose();
   if (parts.length <= 1) { parts.forEach((p) => p.delete()); return m; }
-  const good = parts.filter((p) => Math.abs(p.volume()) > 1e-4);
+  const good = parts.filter((p) => Math.abs(p.volume()) > 2e-3); // < a 0.13 mm cube: unprintable crumbs
   parts.filter((p) => !good.includes(p)).forEach((p) => p.delete());
   good.forEach(keep);
   return good.length === 1 ? good[0] : keep(Manifold.compose(good));
@@ -129,35 +149,49 @@ function dropSlivers(Manifold, m, keep) {
 /**
  * Map per-triangle label flags from one mesh to a simplified version of it.
  * Simplification only removes vertices (survivors keep exact positions), so
- * identical triangles match by position; for the few reshaped ones, use the
- * flags of their vertices.
+ * identical triangles match by position; a reshaped one takes the flag of the
+ * touching source triangle that faces the same way.
  */
 function transferLabels(src, srcFlags, dst) {
   const key = (m, i) => `${m.vertProperties[i * 3]},${m.vertProperties[i * 3 + 1]},${m.vertProperties[i * 3 + 2]}`;
   const triKey = (m, t) => [key(m, m.triVerts[t]), key(m, m.triVerts[t + 1]), key(m, m.triVerts[t + 2])].sort().join('|');
   const byTri = new Map();
-  const vert = new Map(); // position -> bit 1: touches label tri, bit 2: touches body tri
+  const srcAt = new Map(); // position -> source triangles touching it
   for (let t = 0; t < src.triVerts.length; t += 3) {
     const f = srcFlags[t / 3];
     byTri.set(triKey(src, t), f);
     for (let k = 0; k < 3; k++) {
       const pk = key(src, src.triVerts[t + k]);
-      vert.set(pk, (vert.get(pk) || 0) | (f ? 1 : 2));
+      if (!srcAt.has(pk)) srcAt.set(pk, []);
+      srcAt.get(pk).push(t);
     }
   }
   const out = new Uint8Array(dst.triVerts.length / 3);
   for (let t = 0; t < dst.triVerts.length; t += 3) {
     const hit = byTri.get(triKey(dst, t));
     if (hit !== undefined) { out[t / 3] = hit; continue; }
-    let pureLabel = 0, pureBody = 0;
+    // Reshaped triangle: take the flag of the touching source triangle
+    // facing the same way (a face-plane sliver between two label outlines
+    // is body, a wall sliver is label).
+    const nd = triNormal(dst, t);
+    let best = -2, flag = 0;
     for (let k = 0; k < 3; k++) {
-      const v = vert.get(key(dst, dst.triVerts[t + k])) || 0;
-      if (v === 1) pureLabel++;
-      if (v === 2) pureBody++;
+      for (const st of srcAt.get(key(dst, dst.triVerts[t + k])) || []) {
+        const d = v3.dot(nd, triNormal(src, st));
+        if (d > best) { best = d; flag = srcFlags[st / 3]; }
+      }
     }
-    out[t / 3] = pureLabel > pureBody ? 1 : 0;
+    out[t / 3] = flag;
   }
   return out;
+}
+
+function triNormal(m, t) {
+  const p = (i) => [m.vertProperties[i * 3], m.vertProperties[i * 3 + 1], m.vertProperties[i * 3 + 2]];
+  const a = p(m.triVerts[t]), b = p(m.triVerts[t + 1]), c = p(m.triVerts[t + 2]);
+  const n = v3.cross(v3.sub(b, a), v3.sub(c, a));
+  const l = Math.hypot(...n) || 1;
+  return n.map((x) => x / l);
 }
 
 /** Core geometry for a die: how far in it sits (t) and its edge radius. */
@@ -187,7 +221,8 @@ function layoutFor(settings, faceIdx) {
  * the UI can preview layout boxes instantly.
  */
 export function planLabels(settings, font) {
-  const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings) });
+  const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings), chamfer: effectiveChamfer(settings) });
+  const reach = borderReach(settings);
   const graphics = settings.graphics || {};
   const glyphs = settings.glyphs || {};
   const faceOv = (fi) => settings.faceOverrides?.[fi] || {};
@@ -302,7 +337,7 @@ export function planLabels(settings, font) {
       }
       const label = rotateLabel(base, ang);
       const lopts = {
-        mode: Li.mode, margin: Li.margin, offset: [Li.offsetX, Li.offsetY],
+        mode: Li.mode, margin: reach > 0 ? Math.max(Li.margin, reach + 0.3) : Li.margin, offset: [Li.offsetX, Li.offsetY],
         direction: inst.direction, cornerIdx: inst.cornerIdx, cell: inst.cell, centerOn: Li.centerOn,
       };
       const analysis = analyzeLabel(flat, label, lopts);
@@ -394,7 +429,7 @@ export function buildDieMesh(wasm, settings, font) {
     if (die.rounding > 1e-4) {
       body = keep(Manifold.hull(roundedBodyPoints(die, die.rounding, Math.max(2, settings.sphereDetail | 0))));
     } else {
-      body = keep(Manifold.hull(die.verts));
+      body = keep(Manifold.hull(die.bodyVerts || die.verts));
     }
     // Tag the body so triangles can be traced back after booleans.
     body = keep(body.asOriginal());
@@ -404,6 +439,19 @@ export function buildDieMesh(wasm, settings, font) {
     const draftLoss = [];
     const engrave = settings.style !== 'emboss';
     const depth = Math.max(0.05, settings.depth);
+    const draft = (Math.max(0, Math.min(60, settings.draftAngle || 0)) * Math.PI) / 180;
+    const over = 0.5;
+    // Engrave: cutter from the floor (-depth) up through the surface into
+    // air (+over). Emboss: from the top (+depth) down into the body
+    // (-over). With draft, the narrow end is the floor/top and the outline
+    // exactly matches the layout where it meets the face surface.
+    const cutter = (cs, what) => {
+      const sgn = engrave ? -1 : 1;
+      if (settings.engraveStyle === 'vgroove') return vGroove(wasm, cs, { depth, sgn, over, keep, settings });
+      const { solid, lostArea } = draftedSolid(wasm, cs, { z0: sgn * depth, zs: 0, z1: -sgn * over, angle: draft, tol: settings.curveTolerance });
+      if (lostArea > 0.05) draftLoss.push(`${what}, ${(lostArea * 100).toFixed(0)}%)`);
+      return solid ? keep(solid) : null;
+    };
     for (const item of plan.items) {
       const parts = labelOutlines(item, font, settings);
       if (!parts.length) continue;
@@ -416,27 +464,39 @@ export function buildDieMesh(wasm, settings, font) {
       if (Math.abs(settings.strokeAdjust) > 1e-6) {
         cs = keep(cs.offset(settings.strokeAdjust, 'Round', 2, 24));
       }
+      if (settings.engraveStyle === 'outline') {
+        // Hollow characters: keep only a band just inside the outline.
+        const w = Math.max(0.1, settings.outlineWidth || 0.45);
+        cs = keep(cs.subtract(keep(cs.offset(-w, 'Miter', 4))));
+      }
       // Remove points closer than a fraction of the curve tolerance.
       cs = keep(cs.simplify(settings.curveTolerance * 0.25));
       if (cs.isEmpty()) continue;
-      // Engrave: cutter from the floor (-depth) up through the surface into
-      // air (+over). Emboss: from the top (+depth) down into the body
-      // (-over). With draft, the narrow end is the floor/top and the outline
-      // exactly matches the layout where it meets the face surface.
-      const over = 0.5;
-      const { solid, lostArea } = draftedSolid(wasm, cs, {
-        z0: engrave ? -depth : depth,
-        zs: 0,
-        z1: engrave ? over : -over,
-        angle: (Math.max(0, Math.min(60, settings.draftAngle || 0)) * Math.PI) / 180,
-        tol: settings.curveTolerance,
+      const solid = cutter(cs, `${item.inst.text} (face ${plan.faceNames[item.fi]}`);
+      if (solid) solids.push(keep(solid.transform(faceMatrix(item.face))));
+    }
+
+    // Face borders: rings following each flat face's outline.
+    const reach = borderReach(settings);
+    if (reach > 0) {
+      const w = Math.max(0.1, settings.borderWidth || 0);
+      const inset = Math.max(0, settings.borderInset || 0);
+      const rings = settings.border === 'double' ? 2 : 1;
+      die.faces.forEach((f, fi) => {
+        if (die.def.labelFaces && !die.def.labelFaces(f)) return; // e.g. crystal tips stay plain
+        if (!f.flat || f.flat.length < 3) return;
+        const flat = keep(new CrossSection([f.flat], 'NonZero'));
+        let ring = null;
+        for (let r = 0; r < rings; r++) {
+          const outer = keep(flat.offset(-(inset + 2 * r * w), 'Miter', 4));
+          const inner = keep(flat.offset(-(inset + (2 * r + 1) * w), 'Miter', 4));
+          const band = keep(outer.subtract(inner));
+          ring = ring ? keep(ring.add(band)) : band;
+        }
+        if (!ring || ring.isEmpty()) return;
+        const solid = cutter(ring, `border (face ${plan.faceNames[fi]}`);
+        if (solid) solids.push(keep(solid.transform(faceMatrix(f))));
       });
-      if (lostArea > 0.05) {
-        draftLoss.push(`${item.inst.text} (face ${plan.faceNames[item.fi]}, ${(lostArea * 100).toFixed(0)}%)`);
-      }
-      if (!solid) continue;
-      keep(solid);
-      solids.push(keep(solid.transform(faceMatrix(item.face))));
     }
 
     if (draftLoss.length) {
@@ -484,6 +544,7 @@ export function buildDieMesh(wasm, settings, font) {
     // resolution, and manifold guarantees the result stays watertight.
     const plain = keep(new Manifold(new wasm.Mesh({ numProp: 3, vertProperties: raw.vertProperties, triVerts: raw.triVerts })));
     result = keep(plain.simplify(1e-5));
+    result = dropSlivers(Manifold, result, keep); // simplify can pinch off crumbs
     const mesh = result.getMesh();
     const triLabel = transferLabels(raw, rawLabel, mesh);
     const stats = {
@@ -505,4 +566,64 @@ export function buildDieMesh(wasm, settings, font) {
   } finally {
     for (const m of trash) { try { m.delete(); } catch { /* already freed */ } }
   }
+}
+
+/**
+ * V-groove (V-carve) cutter: walls slope at vAngle from vertical until they
+ * meet, so wide strokes go deep and thin strokes stay shallow, capped at
+ * `depth`. Built as the union of drafted cutters with floors at several
+ * depths; each level's floor is the outline shrunk by depth·tan(angle).
+ */
+function vGroove(wasm, cs, { depth, sgn, over, keep, settings }) {
+  const ang = (Math.max(10, Math.min(60, settings.vAngle || 30)) * Math.PI) / 180;
+  const t = Math.tan(ang);
+  // Deepest point: where the shrunk outline vanishes (bisection on offset).
+  const alive = (d) => { const n = cs.offset(-d * t, 'Miter', 4); const ok = !n.isEmpty() && n.area() > 1e-6; n.delete(); return ok; };
+  let lo = 0, hi = depth;
+  if (alive(hi)) lo = hi;
+  else for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (alive(m)) lo = m; else hi = m; }
+  const dmax = lo;
+  if (!(dmax > 1e-3)) return null;
+  const tol = Math.max(settings.curveTolerance, 0.01);
+  const full = (src, d) => {
+    // Fewer outline points = far fewer hull pieces; 0.01 mm is invisible.
+    const simple = src.simplify(0.01);
+    const out = draftedSolid(wasm, simple, { z0: sgn * d, zs: 0, z1: -sgn * over, angle: ang, tol }).solid;
+    simple.delete();
+    return out;
+  };
+  const parts = [];
+  const main = full(cs, dmax);
+  if (main) parts.push(main);
+  // Strokes too thin to reach dmax: their V bottoms out higher. Only those
+  // regions (plus a skirt) get extra, shallower levels, so bold characters
+  // cost one cutter and the final union stays small.
+  const r = dmax * t;
+  const opened = cs.offset(-r, 'Miter', 4).offset(r, 'Miter', 4);
+  const lost = cs.subtract(opened);
+  opened.delete();
+  if (lost.area() > 1e-4) {
+    const levels = Math.max(2, Math.min(6, Math.ceil(r / 0.08)));
+    for (let i = levels - 1; i >= 1; i--) {
+      const d = (dmax * i) / levels;
+      const skirt = lost.offset(d * t + 0.1, 'Round', 2, 16);
+      const sub = cs.intersect(skirt);
+      skirt.delete();
+      if (!sub.isEmpty()) { const s2 = full(sub, d); if (s2) parts.push(s2); }
+      sub.delete();
+    }
+  }
+  lost.delete();
+  if (!parts.length) return null;
+  const u = wasm.Manifold.union(parts);
+  for (const p of parts) p.delete();
+  // A V-carve never leaves the outline below the surface; clipping to the
+  // outline's prism removes miter spikes at acute corners.
+  // (2 µm outside the outline, so the clip never coincides with the face edge.)
+  const grown = cs.offset(0.002, 'Miter', 4);
+  const prism = wasm.Manifold.extrude(grown, depth + 2 * over).translate([0, 0, -depth - over]);
+  grown.delete();
+  const out = u.intersect(prism);
+  u.delete(); prism.delete();
+  return keep(out);
 }

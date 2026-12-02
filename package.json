@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test:styles": "node test/styles.mjs",
     "test:step": "node test/step-export.mjs .step-test && python3 test/validate_step.py .step-test",
     "deploy": "bash scripts/deploy.sh"
   },

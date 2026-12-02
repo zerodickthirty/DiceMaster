@@ -347,8 +347,58 @@ export function buildDie(type, opts = {}) {
   for (const f of out) {
     f.opposite = out.findIndex((g) => v3.dot(g.normal, f.normal) < -1 + 1e-6);
   }
-  return { def, type, verts, inradius, rounding, roundingMax: maxRound, roundingClamped: requested > rounding + 1e-9, faces: out, roundCenters };
+  const die = { def, type, verts, inradius, rounding, roundingMax: maxRound, roundingClamped: requested > rounding + 1e-9, faces: out, roundCenters };
+  if (!(rounding > 1e-6) && opts.chamfer > 1e-6) applyChamfer(die, opts.chamfer);
+  return die;
 }
+
+/**
+ * Chamfered (bevelled) edges: each edge is cut by a plane passing c mm in
+ * from the edge on both of its faces. The die becomes the intersection of
+ * all face and edge planes; each face's flat area is its trimmed polygon.
+ */
+function applyChamfer(die, c) {
+  const { faces } = die;
+  const planes = faces.map((f) => ({ n: f.normal, d: v3.dot(f.normal, f.origin) }));
+  const nF = planes.length;
+  // Largest sensible chamfer: well inside the smallest face.
+  const maxC = Math.min(...faces.map((f) => {
+    let r = Infinity;
+    const p = f.poly;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      const e = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(e[0], e[1]);
+      r = Math.min(r, Math.abs(a[0] * e[1] - a[1] * e[0]) / l); // distance from face centre to edge line
+    }
+    return r;
+  })) * 0.6;
+  c = Math.min(c, maxC);
+  for (let i = 0; i < nF; i++) for (let j = i + 1; j < nF; j++) {
+    const shared = faces[i].vertIdx.filter((v) => faces[j].vertIdx.includes(v));
+    if (shared.length < 2) continue;
+    const P = die.verts[shared[0]], Q = die.verts[shared[1]];
+    const ed = v3.norm(v3.sub(Q, P));
+    const inward = (f) => {
+      let w = v3.norm(v3.cross(ed, f.normal));
+      const toC = v3.sub(f.verts3.reduce(v3.add, [0, 0, 0]).map((x) => x / f.verts3.length), P);
+      if (v3.dot(w, toC) < 0) w = v3.mul(w, -1);
+      return w;
+    };
+    const n = v3.norm(v3.add(faces[i].normal, faces[j].normal));
+    planes.push({ n, d: v3.dot(n, v3.add(P, v3.mul(inward(faces[i]), c))) });
+  }
+  const cut = facesFromPlanes(planes);
+  die.chamfer = c;
+  die.bodyVerts = cut.verts;
+  die.bodyPlanes = planes;
+  for (const g of cut.faces) {
+    if (g.plane >= nF) continue;
+    const f = faces[g.plane];
+    const flat = g.verts3.map((p) => { const r = v3.sub(p, f.origin); return [v3.dot(r, f.u), v3.dot(r, f.v)]; });
+    f.flat = orderCCW(flat);
+  }
+}
+
 
 function orderCCW(poly) {
   let a = 0;
@@ -466,7 +516,9 @@ export function d4VertexLabels(die) {
  * Returns { verts } (sharp) or { roundCenters } (rounded), plus r.
  */
 export function shrunkSolid(die, t, r = 0) {
-  const planes = die.faces.map((f) => ({ n: f.normal, d: v3.dot(f.normal, f.origin) - t }));
+  // Chamfered dice include their edge planes, so a core never pokes through a bevel.
+  const src = die.bodyPlanes || die.faces.map((f) => ({ n: f.normal, d: v3.dot(f.normal, f.origin) }));
+  const planes = src.map((p) => ({ n: p.n, d: p.d - t }));
   if (r > 1e-6) {
     const inner = facesFromPlanes(planes.map((p) => ({ n: p.n, d: p.d - r })));
     return { roundCenters: vertexNormals(inner.verts, inner.faces), r };

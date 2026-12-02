@@ -30,10 +30,11 @@ const BUILTIN_FONTS = [
 // edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
+const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
-const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'edges', 'rounding'];
-const UI_KEYS = ['fontKey', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderInset', 'edges', 'rounding', 'chamfer'];
+const UI_KEYS = ['fontKey', 'presets', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -43,7 +44,7 @@ const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d1
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
   Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', showOverlay: true, showWire: false,
-    viewMode: 'single', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set' });
+    viewMode: 'single', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set', presets: mergePresets([]) });
   s.dice = STANDARD_SET.map(makeDie);
   s.activeDie = s.dice[s.dice.length - 1].id; // d20
   Object.assign(s, pick(s.dice[s.dice.length - 1], DIE_KEYS));
@@ -59,6 +60,7 @@ function normalize(s) {
   out.autoLookAtFace ??= true;
   out.core = { ...DEFAULT_SETTINGS.core, ...(s.core || {}) };
   out.faceOverrides ||= {};
+  out.presets = mergePresets(out.presets);
   if (!Array.isArray(out.dice) || !out.dice.length) {
     out.dice = [{ id: newId(), ...pick(out, DIE_KEYS) }];
   }
@@ -86,7 +88,7 @@ const save = () => {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['presets', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -723,10 +725,14 @@ function buildPanel() {
       },
     }),
     num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm', onChange }),
-    seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded']], {
+    seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded'], ['chamfer', 'Chamfered']], {
       label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }),
   );
-  if (S.edges !== 'sharp') {
+  if (S.edges === 'chamfer') {
+    bDie.append(num(S, 'chamfer', { label: 'Chamfer size', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange,
+      hint: 'Width of the 45°-style bevel on each face along every edge. Faces stay flat and in place; margins are measured from where the bevel starts.' }));
+  }
+  if (S.edges === 'rounded' || !S.edges) {
     const rf = num(S, 'rounding', { label: 'Edge radius', min: 0.1, max: 4, step: 0.05, unit: 'mm', onChange,
       hint: 'True constant-radius fillet. Type any value; the slider covers common sizes. Faces stay flat and in place, and margins are measured from where the flat ends.' });
     const hintEl = document.createElement('span');
@@ -774,8 +780,23 @@ function buildPanel() {
     fontSel, upLbl, facePicker(), savedFontList(), localFontPicker(),
     seg(S, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange }),
     num(S, 'depth', { label: S.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
-    num(S, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
-      hint: 'Tapers the walls of engravings (narrower at the floor) or embossing (narrower at the top). The outline on the face surface stays exactly as laid out. Helps paint-fill, cleaning, and resin/mold release.' }),
+    select(S, 'engraveStyle', [['standard', 'Solid'], ['vgroove', 'V-Groove (Chiselled)'], ['outline', 'Outline (Hollow)']], {
+      label: 'Engraving style', onChange: () => { buildPanel(); rebuild(); },
+      hint: 'Solid: flat floor (or flat top). V-Groove: walls slope until they meet, like a hand-cut chisel or V-bit; wide strokes go deeper, capped at the depth. Outline: only a band around each character\'s edge.' }),
+    ...(S.engraveStyle === 'vgroove' ? [num(S, 'vAngle', { label: 'Wall angle', min: 10, max: 60, step: 1, unit: '°', onChange,
+      hint: 'Angle of each groove wall from vertical. 30° matches a 60° V-bit; 45° a 90° bit. Larger angles make shallower grooves. Slower to build than solid engraving.' })] : []),
+    ...(S.engraveStyle === 'outline' ? [num(S, 'outlineWidth', { label: 'Outline width', min: 0.1, max: 1.5, step: 0.05, unit: 'mm', onChange,
+      hint: 'Width of the band traced inside each character outline.' })] : []),
+    ...(S.engraveStyle === 'vgroove' ? [] : [num(S, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
+      hint: 'Tapers the walls of engravings (narrower at the floor) or embossing (narrower at the top). The outline on the face surface stays exactly as laid out. Helps paint-fill, cleaning, and resin/mold release.' })]),
+    select(S, 'border', [['none', 'None'], ['line', 'Single Line'], ['double', 'Double Line']], {
+      label: 'Face border', onChange: () => { buildPanel(); rebuild(); },
+      hint: 'A ring that follows the edge of every numbered face, engraved or embossed like the numbers. Labels automatically keep clear of it.' }),
+    ...(S.border && S.border !== 'none' ? [
+      num(S, 'borderWidth', { label: 'Border width', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
+      num(S, 'borderInset', { label: 'Border inset', min: 0, max: 4, step: 0.05, unit: 'mm', onChange,
+        hint: 'Distance from the edge of the flat face to the outside of the border.' }),
+    ] : []),
     num(S, 'tracking', { label: 'Letter spacing', min: -0.3, max: 0.6, step: 0.01, unit: 'cap', onChange,
       hint: 'Extra space between characters, as a fraction of character height. Measured between glyph advances, after kerning.' }),
     check(S, 'kerning', { label: 'Use font kerning', onChange }),
@@ -869,7 +890,10 @@ function buildPanel() {
       hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
   );
 
-  root.append(dSet, ...(scopeBar ? [scopeBar] : []), dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dQ, dV);
+  const [dPre, bPre] = section('Style presets', false);
+  renderPresets(bPre, dieScope);
+
+  root.append(dSet, ...(scopeBar ? [scopeBar] : []), dPre, dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dQ, dV);
   panelRefs = { dieScope, bDie, bTxt, bLay };
   refreshOverrideUI();
   $('#projectName').value = settings.projectName || '';
@@ -878,7 +902,7 @@ function buildPanel() {
   renderFaceEditor();
 }
 
-const EDGE_KEYS = ['edges', 'rounding'];
+const EDGE_KEYS = ['edges', 'rounding', 'chamfer'];
 const CHAR_KEYS = OVERRIDABLE.filter((k) => !EDGE_KEYS.includes(k));
 const overrideCount = (o) => Object.keys(o || {}).filter((k) => k !== 'layout').length + Object.keys(o?.layout || {}).length;
 
@@ -1466,6 +1490,120 @@ function renderImages(body) {
     card.append(row);
     body.append(card);
   }
+}
+
+// -------------------------------------------------------------- presets ----
+// A preset is a named "look": font, engraving, edges and placement, but not
+// the dice themselves (type, size, numbers). Presets you save are kept in the
+// browser for every project, and inside each project file that uses them.
+const PRESET_LAYOUT_KEYS = ['mode', 'margin', 'sizeMode', 'size', 'fill', 'uniform', 'centerOn'];
+const BUILTIN_PRESETS = [
+  { name: 'Classic', note: 'Rounded edges, crisp engraving', values: { fontKey: 'roboto-condensed' } },
+  { name: 'Sharp & Clean', note: 'Knife edges, tapered engraving', values: { fontKey: 'oswald', edges: 'sharp', depth: 0.8, draftAngle: 8 }, layout: { margin: 1 } },
+  { name: 'Chiselled', note: 'V-grooves, bevelled edges, serif', values: { fontKey: 'cinzel', engraveStyle: 'vgroove', vAngle: 30, depth: 0.8, edges: 'chamfer', chamfer: 0.6 } },
+  { name: 'Raised', note: 'Embossed numbers, soft edges', values: { style: 'emboss', depth: 0.5, draftAngle: 10, rounding: 1.2 } },
+  { name: 'Framed', note: 'Border on every face, bevelled', values: { fontKey: 'bebas', border: 'line', edges: 'chamfer', chamfer: 0.5 } },
+  { name: 'Sci-Fi Outline', note: 'Hollow numbers, double border', values: { fontKey: 'orbitron', engraveStyle: 'outline', outlineWidth: 0.4, border: 'double', edges: 'sharp' } },
+].map((p) => ({ ...p, builtin: true }));
+
+function loadPresetLibrary() {
+  try { return JSON.parse(localStorage.getItem(PRESETS_KEY) || '[]') || []; } catch { return []; }
+}
+function savePresetLibrary(list) {
+  try { localStorage.setItem(PRESETS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+}
+/** The project's presets plus the browser library, by name (project wins). */
+function mergePresets(list) {
+  const out = Array.isArray(list) ? list.filter((p) => p?.name && p.values) : [];
+  for (const p of loadPresetLibrary()) if (!out.some((q) => q.name === p.name)) out.push(p);
+  return out;
+}
+/** Every override-able value of a preset, defaults filled in. */
+function presetValues(p) {
+  const base = { ...pick(DEFAULT_SETTINGS, OVERRIDABLE), fontKey: 'roboto-condensed' };
+  return { values: { ...base, ...p.values }, layout: { ...pick(DEFAULT_LAYOUT, PRESET_LAYOUT_KEYS), ...(p.layout || {}) } };
+}
+const fontUsable = (key) => BUILTIN_FONTS.some((f) => f.key === key) || fontBuffers.has(key) || key.startsWith('local:');
+
+function presetMatches(p, S, LAY) {
+  const { values, layout } = presetValues(p);
+  return Object.entries(values).every(([k, v]) => JSON.stringify(S[k]) === JSON.stringify(v))
+    && Object.entries(layout).every(([k, v]) => JSON.stringify(LAY[k]) === JSON.stringify(v));
+}
+
+async function applyPreset(p, dieScope) {
+  const { values, layout } = presetValues(p);
+  const S = dieScope ? scoped(settings, settings.overrides, OVERRIDABLE) : settings;
+  const LAY = dieScope ? scoped(settings.layout, settings.overrides.layout ||= {}) : settings.layout;
+  let note = '';
+  if (!fontUsable(values.fontKey)) {
+    note = ` (its font "${p.fontName || values.fontKey}" isn't available here, so the current font is kept)`;
+    delete values.fontKey;
+  }
+  Object.assign(S, values);
+  for (const [k, v] of Object.entries(layout)) LAY[k] = v;
+  if (values.fontKey) await loadFont(values.fontKey);
+  buildPanel(); rebuild();
+  setStatus('ok', `Applied "${p.name}" to ${dieScope ? dieName(activeEntry()) : 'the whole set'}${note}`);
+}
+
+function saveCurrentAsPreset(dieScope) {
+  const name = (prompt('Name for this preset:', '') || '').trim();
+  if (!name) return;
+  const S = dieScope ? scoped(settings, settings.overrides, OVERRIDABLE) : settings;
+  const LAY = dieScope ? scoped(settings.layout, settings.overrides.layout || {}) : settings.layout;
+  const values = Object.fromEntries(OVERRIDABLE.map((k) => [k, structuredClone(S[k])]));
+  const layout = Object.fromEntries(PRESET_LAYOUT_KEYS.map((k) => [k, LAY[k]]));
+  const fontName = [...BUILTIN_FONTS, ...customFonts].find((f) => f.key === values.fontKey)?.name;
+  const preset = { name, values, layout, fontName };
+  if (BUILTIN_PRESETS.some((b) => b.name === name)) { alert(`"${name}" is a built-in preset; pick another name.`); return; }
+  const replace = settings.presets.some((q) => q.name === name);
+  if (replace && !confirm(`Replace your preset "${name}"?`)) return;
+  settings.presets = [...settings.presets.filter((q) => q.name !== name), preset];
+  savePresetLibrary([...loadPresetLibrary().filter((q) => q.name !== name), preset]);
+  save(); buildPanel();
+  setStatus('ok', `Saved preset "${name}"`);
+}
+
+function deletePreset(name) {
+  if (!confirm(`Delete the preset "${name}"? (Dice already using its settings keep them.)`)) return;
+  settings.presets = settings.presets.filter((q) => q.name !== name);
+  savePresetLibrary(loadPresetLibrary().filter((q) => q.name !== name));
+  save(); buildPanel();
+}
+
+function renderPresets(body, dieScope) {
+  const S = dieScope ? scoped(settings, settings.overrides, OVERRIDABLE) : settings;
+  const LAY = dieScope ? scoped(settings.layout, settings.overrides.layout || {}) : settings.layout;
+  const p = document.createElement('p');
+  p.className = 'muted small';
+  p.textContent = `Apply a complete look (font, engraving, edges, placement) to ${dieScope ? `${dieName(activeEntry())} only` : 'the whole set'}. Numbers, sizes and die shapes are left alone; Undo reverts.`;
+  body.append(p);
+  const grid = document.createElement('div');
+  grid.className = 'preset-grid';
+  for (const pr of [...BUILTIN_PRESETS, ...settings.presets]) {
+    const card = document.createElement('div');
+    card.className = `preset${presetMatches(pr, S, LAY) ? ' on' : ''}`;
+    const b = document.createElement('button');
+    b.type = 'button';
+    const font = [...BUILTIN_FONTS, ...customFonts].find((f) => f.key === presetValues(pr).values.fontKey)?.name || pr.fontName || '';
+    b.innerHTML = `<strong>${escapeHtml(pr.name)}</strong><span>${escapeHtml(pr.note || font)}</span>`;
+    b.onclick = () => applyPreset(pr, dieScope);
+    card.append(b);
+    if (!pr.builtin) {
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.title = `Delete ${pr.name}`;
+      x.onclick = () => deletePreset(pr.name);
+      card.append(x);
+    }
+    grid.append(card);
+  }
+  body.append(grid);
+  const add = document.createElement('button');
+  add.type = 'button'; add.className = 'link';
+  add.textContent = 'Save Current Look as a Preset…';
+  add.onclick = () => saveCurrentAsPreset(dieScope);
+  body.append(add);
 }
 
 // ---------------------------------------------------------------- fonts ----
