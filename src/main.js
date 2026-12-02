@@ -73,7 +73,69 @@ try {
 const activeEntry = () => settings.dice.find((d) => d.id === settings.activeDie);
 /** Copy the active die's fields from `settings` back into its entry. */
 function syncActive() { Object.assign(activeEntry(), pick(settings, DIE_KEYS)); }
-const save = () => { syncActive(); try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch { /* ignore */ } };
+const save = () => {
+  syncActive();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch { /* ignore */ }
+  history.changed();
+};
+
+// ---------------------------------------------------------------- history --
+// Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
+// becomes one step, recorded once things settle. View-only settings and which
+// die is selected aren't edits, so they're left out of the comparison.
+const VIEW_KEYS = ['color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'viewMode', 'activeDie'];
+const history = {
+  stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
+  key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
+  snapshot() { syncActive(); return JSON.stringify(settings); },
+  changed() {
+    if (this.restoring) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.commit(), 400);
+  },
+  commit() {
+    clearTimeout(this.timer);
+    const snap = this.snapshot();
+    const cur = this.stack[this.index];
+    if (cur && this.key(cur) === this.key(snap)) { this.stack[this.index] = snap; return; } // view-only change
+    this.stack.splice(this.index + 1);
+    this.stack.push(snap);
+    if (this.stack.length > this.MAX) this.stack.shift();
+    this.index = this.stack.length - 1;
+    this.updateButtons();
+  },
+  reset() { this.stack = [this.snapshot()]; this.index = 0; this.updateButtons(); },
+  canUndo() { return this.index > 0; },
+  canRedo() { return this.index < this.stack.length - 1; },
+  undo() { this.commit(); if (this.canUndo()) this.go(this.index - 1, 'Undone'); },
+  redo() { this.commit(); if (this.canRedo()) this.go(this.index + 1, 'Redone'); },
+  go(i, verb) {
+    this.index = i;
+    const snap = JSON.parse(this.stack[i]);
+    // Keep the current view (colours, view mode); restore everything else.
+    const view = pick(settings, VIEW_KEYS.filter((k) => k !== 'activeDie'));
+    this.restoring = true;
+    settings = { ...normalize(snap), ...view };
+    if (!settings.dice.some((d) => d.id === settings.activeDie)) settings.activeDie = settings.dice[0].id;
+    Object.assign(settings, pick(settings.dice.find((d) => d.id === settings.activeDie), DIE_KEYS));
+    selectedFace = null;
+    viewer.setOrder(settings.dice.map((d) => d.id));
+    viewer.setActive(settings.activeDie);
+    const r = results.get(settings.activeDie);
+    lastResult = r || null; lastTexts = r?.texts || []; lastContents = r?.contents || []; lastFaceNames = r?.faceNames || [];
+    buildPanel();
+    save();
+    this.restoring = false;
+    requestBuild();
+    this.updateButtons();
+    setStatus('ok', `${verb} (${this.index} of ${this.stack.length - 1} steps)`);
+  },
+  updateButtons() {
+    const u = document.querySelector('#undoBtn'), r = document.querySelector('#redoBtn');
+    if (u) u.disabled = !this.canUndo();
+    if (r) r.disabled = !this.canRedo();
+  },
+};
 // Source images (for re-tracing) live apart from settings; they can be big.
 let imageSources = {};
 try { imageSources = JSON.parse(localStorage.getItem(IMAGES_KEY) || '{}') || {}; } catch { /* ignore */ }
@@ -312,6 +374,7 @@ function newProject() {
 }
 
 function resetViewForProject() {
+  setTimeout(() => history.reset(), 0);
   results.clear();
   lastResult = null; lastTexts = []; lastContents = []; lastFaceNames = [];
   selectedFace = null;
@@ -1282,6 +1345,18 @@ $('#resetAll').onclick = () => {
 
 // -------------------------------------------------------------- project bar --
 $('#projectName').oninput = (e) => { settings.projectName = e.target.value; save(); };
+$('#undoBtn').onclick = () => history.undo();
+$('#redoBtn').onclick = () => history.redo();
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k !== 'z' && k !== 'y') return;
+  // Inside a text box, let the browser undo the typing itself.
+  const el = document.activeElement;
+  if (el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'color', 'button'].includes(el.type)))) return;
+  e.preventDefault();
+  if (k === 'y' || (k === 'z' && e.shiftKey)) history.redo(); else history.undo();
+});
 $('#saveProject').onclick = saveProject;
 $('#newProject').onclick = newProject;
 $('#openProject').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openProject(f); };
@@ -1352,6 +1427,7 @@ $('#openProject').onchange = (e) => { const f = e.target.files[0]; e.target.valu
 
 // ----------------------------------------------------------------- boot ----
 buildPanel();
+history.reset();
 savedFonts()
   .then((list) => {
     for (const f of list) {
@@ -1371,4 +1447,4 @@ savedFonts()
     buildPanel();
   })
   .then(() => rebuild());
-window.__dicemaster = { get settings() { return settings; }, rebuild, selectFace, viewer, activateDie, setViewMode, addDice, saveProject, openProject, get result() { return lastResult; }, results };
+window.__dicemaster = { history, get settings() { return settings; }, rebuild, selectFace, viewer, activateDie, setViewMode, addDice, saveProject, openProject, get result() { return lastResult; }, results };

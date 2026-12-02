@@ -21,6 +21,8 @@
         <h1>DiceMaster</h1>
         <div class="project-bar">
           <input id="projectName" type="text" aria-label="Project name" placeholder="Project name" />
+          <button type="button" id="undoBtn" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
+          <button type="button" id="redoBtn" class="icon" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>↷</button>
           <button type="button" id="saveProject" title="Download this project (all dice, glyphs, images and custom font) as a .dicemaster.json file">Save</button>
           <label class="btn" title="Open a .dicemaster.json project file">Open<input id="openProject" type="file" accept=".json,application/json" hidden /></label>
           <button type="button" id="newProject" class="link">New</button>
