@@ -30,14 +30,41 @@ function d10Verts(h) {
   return v;
 }
 
+function icosaVerts() {
+  const v = [];
+  for (const s of [-1, 1]) for (const t of [-1, 1]) {
+    v.push([0, s, t * PHI]);
+    v.push([s, t * PHI, 0]);
+    v.push([t * PHI, 0, s]);
+  }
+  return v;
+}
+
+/**
+ * Evenly spread unit normals (Fibonacci sphere), first one near the top.
+ * Used as tangent planes of a sphere: every face touches the same inscribed
+ * sphere, so edge rounding and layout work exactly as on the other dice.
+ */
+function fibonacciNormals(n) {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const z = 1 - (2 * k + 1) / n;
+    const r = Math.sqrt(1 - z * z);
+    out.push([r * Math.cos(k * golden), r * Math.sin(k * golden), z]);
+  }
+  return out;
+}
+
+// name: shown in the type menu; short: chips, 3D labels, headings, files.
 export const DICE = {
   d4: {
-    name: 'd4', sides: 4, sizeMeaning: 'edge length',
+    name: 'D4', short: 'D4', sides: 4, sizeMeaning: 'edge length',
     defaultSize: 20, upMode: 'vertex',
     verts: () => [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]],
   },
   d6: {
-    name: 'd6', sides: 6, sizeMeaning: 'edge length',
+    name: 'D6', short: 'D6', sides: 6, sizeMeaning: 'edge length',
     defaultSize: 16, upMode: 'edge',
     verts: () => {
       const v = [];
@@ -46,22 +73,22 @@ export const DICE = {
     },
   },
   d8: {
-    name: 'd8', sides: 8, sizeMeaning: 'distance across faces',
+    name: 'D8', short: 'D8', sides: 8, sizeMeaning: 'distance across faces',
     defaultSize: 16, upMode: 'vertex',
     verts: () => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]],
   },
   d10: {
-    name: 'd10', sides: 10, sizeMeaning: 'distance across faces',
+    name: 'D10', short: 'D10', sides: 10, sizeMeaning: 'distance across faces',
     defaultSize: 16, upMode: 'vertex',
     verts: (o) => d10Verts(o.d10Height ?? 1.809),
   },
   d00: {
-    name: 'd00 (percentile)', sides: 10, sizeMeaning: 'distance across faces',
+    name: 'D% (Percentile 00–90)', short: 'D%', sides: 10, sizeMeaning: 'distance across faces',
     defaultSize: 16, upMode: 'vertex',
     verts: (o) => d10Verts(o.d10Height ?? 1.809),
   },
   d12: {
-    name: 'd12', sides: 12, sizeMeaning: 'distance across faces',
+    name: 'D12', short: 'D12', sides: 12, sizeMeaning: 'distance across faces',
     defaultSize: 18, upMode: 'vertex',
     verts: () => {
       const v = [];
@@ -76,19 +103,74 @@ export const DICE = {
     },
   },
   d20: {
-    name: 'd20', sides: 20, sizeMeaning: 'distance across faces',
+    name: 'D20', short: 'D20', sides: 20, sizeMeaning: 'distance across faces',
     defaultSize: 20, upMode: 'vertex',
-    verts: () => {
-      const v = [];
-      for (const s of [-1, 1]) for (const t of [-1, 1]) {
-        v.push([0, s, t * PHI]);
-        v.push([s, t * PHI, 0]);
-        v.push([t * PHI, 0, s]);
-      }
-      return v;
-    },
+    verts: icosaVerts,
+  },
+  d20spin: {
+    // Life-counter style: consecutive numbers sit on neighbouring faces.
+    name: 'D20 Spindown', short: 'D20 Spindown', sides: 20, sizeMeaning: 'distance across faces',
+    defaultSize: 20, upMode: 'vertex', numbering: 'spindown',
+    verts: icosaVerts,
+  },
+  d100: {
+    // A ball of 100 flat faces, all tangent to one sphere (no perfectly fair
+    // 100-faced polyhedron exists; this is the usual printable design).
+    name: 'D100', short: 'D100', sides: 100, sizeMeaning: 'distance across faces',
+    defaultSize: 45, upMode: 'vertex',
+    planes: () => fibonacciNormals(100),
   },
 };
+
+/**
+ * Polyhedron from tangent planes n·x = d (unit normals): each face is its
+ * plane clipped by every other plane. Vertices are shared between faces, so
+ * faces carry indices into one vertex list.
+ */
+function facesFromPlanes(normals, d) {
+  const verts = [];
+  const tol = 1e-7 * d;
+  const index = (p) => {
+    for (let i = 0; i < verts.length; i++) if (v3.len(v3.sub(verts[i], p)) < tol * 10) return i;
+    verts.push(p);
+    return verts.length - 1;
+  };
+  const faces = normals.map((nrm) => {
+    const t = Math.abs(nrm[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const u = v3.norm(v3.cross(t, nrm));
+    const w = v3.cross(nrm, u);
+    const p0 = v3.mul(nrm, d);
+    const B = 4 * d;
+    let poly = [[-B, -B], [B, -B], [B, B], [-B, B]];
+    for (const m of normals) {
+      if (m === nrm) continue;
+      const a = v3.dot(m, u), b = v3.dot(m, w), c = d - v3.dot(m, p0);
+      // keep a*x + b*y <= c
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const P = poly[i], Q = poly[(i + 1) % poly.length];
+        const fp = a * P[0] + b * P[1] - c, fq = a * Q[0] + b * Q[1] - c;
+        if (fp <= 0) out.push(P);
+        if ((fp <= 0) !== (fq <= 0)) {
+          const k = fp / (fp - fq);
+          out.push([P[0] + (Q[0] - P[0]) * k, P[1] + (Q[1] - P[1]) * k]);
+        }
+      }
+      poly = out;
+    }
+    // CCW in (u, w) = counter-clockwise seen from outside; drop repeats.
+    const ids = [];
+    for (const [x, y] of poly) {
+      const id = index(v3.add(p0, v3.add(v3.mul(u, x), v3.mul(w, y))));
+      if (ids[ids.length - 1] !== id && ids[0] !== id) ids.push(id);
+    }
+    return { normal: nrm, dist: d, ids };
+  });
+  return {
+    verts,
+    faces: faces.map((f) => ({ normal: f.normal, dist: f.dist, verts3: f.ids.map((i) => verts[i]) })),
+  };
+}
 
 /** Supporting planes of a convex point set → faces with ordered vertices. */
 function extractFaces(verts) {
@@ -137,19 +219,25 @@ function upReference(n) {
 export function buildDie(type, opts = {}) {
   const def = DICE[type];
   if (!def) throw new Error(`unknown die ${type}`);
-  let verts = def.verts(opts);
-  let faces = extractFaces(verts);
-  // Normalize so size matches its meaning.
-  const ri = faces[0].dist;
-  let scale;
-  if (def.sizeMeaning === 'edge length') {
-    const f = faces[0].verts3;
-    scale = opts.size / v3.len(v3.sub(f[0], f[1]));
+  let verts, faces;
+  if (def.planes) {
+    // Built straight from tangent planes at the requested size.
+    ({ verts, faces } = facesFromPlanes(def.planes(opts), opts.size / 2));
   } else {
-    scale = opts.size / (2 * ri);
+    verts = def.verts(opts);
+    faces = extractFaces(verts);
+    // Normalize so size matches its meaning.
+    const ri = faces[0].dist;
+    let scale;
+    if (def.sizeMeaning === 'edge length') {
+      const f = faces[0].verts3;
+      scale = opts.size / v3.len(v3.sub(f[0], f[1]));
+    } else {
+      scale = opts.size / (2 * ri);
+    }
+    verts = verts.map((p) => v3.mul(p, scale));
+    faces = extractFaces(verts);
   }
-  verts = verts.map((p) => v3.mul(p, scale));
-  faces = extractFaces(verts);
   const inradius = faces[0].dist;
   const maxRound = maxRounding(faces, inradius);
   const requested = Math.max(opts.rounding ?? 0, 0);
@@ -191,7 +279,7 @@ export function buildDie(type, opts = {}) {
       // Flat region left after edge rounding, same frame.
       flat: p2.map(([x, y]) => [x * k, y * k]),
       verts3: v3s,
-      vertIdx: v3s.map((p) => verts.findIndex((q) => v3.len(v3.sub(p, q)) < 1e-6)),
+      vertIdx: v3s.map((p) => { const exact = verts.indexOf(p); return exact >= 0 ? exact : verts.findIndex((q) => v3.len(v3.sub(p, q)) < 1e-6); }),
     };
   });
 
@@ -217,6 +305,11 @@ export function defaultLabels(die) {
       ? [...Array(10).keys()].map((i) => (i === 0 ? '00' : `${i}0`))
       : [...Array(n).keys()].map((i) => String(i + 1));
   const labels = new Array(n).fill(null);
+  if (die.def.numbering === 'spindown') {
+    // 20 on top, counting down along a path of neighbouring faces.
+    spindownOrder(faces).forEach((fi, k) => { labels[fi] = values[n - 1 - k]; });
+    return labels;
+  }
   if (faces.every((f) => f.opposite >= 0)) {
     // Walk faces in a stable order; pair each with its opposite.
     const order = [...faces.keys()].sort((a, b) => {
@@ -233,6 +326,46 @@ export function defaultLabels(die) {
     faces.forEach((f, i) => { labels[i] = values[i]; });
   }
   return labels;
+}
+
+/**
+ * Faces in spindown order: a route through edge-sharing neighbours that
+ * visits every face once, starting at the top face. A closed route (last
+ * face next to the first, so 1 sits beside 20) is preferred. Neighbours are
+ * tried top-down and then around, which gives an orderly spiral.
+ */
+export function spindownOrder(faces) {
+  const n = faces.length;
+  const adj = faces.map((f, i) => faces
+    .map((g, j) => j)
+    .filter((j) => j !== i && faces[j].vertIdx.filter((v) => f.vertIdx.includes(v)).length >= 2));
+  const az = (f) => Math.atan2(f.normal[1], f.normal[0]);
+  const start = [...faces.keys()].reduce((a, b) => (faces[b].normal[2] > faces[a].normal[2] ? b : a));
+  const path = [start];
+  const used = new Set([start]);
+  let bestOpen = null;
+  const order = (i) => adj[i].slice().sort((a, b) => {
+    const dz = faces[b].normal[2] - faces[a].normal[2];
+    if (Math.abs(dz) > 1e-6) return dz;
+    const da = (az(faces[a]) - az(faces[i]) + 4 * Math.PI) % (2 * Math.PI);
+    const db = (az(faces[b]) - az(faces[i]) + 4 * Math.PI) % (2 * Math.PI);
+    return da - db;
+  });
+  const dfs = () => {
+    if (path.length === n) {
+      if (adj[path[n - 1]].includes(start)) return true;
+      bestOpen ||= path.slice();
+      return false;
+    }
+    for (const j of order(path[path.length - 1])) {
+      if (used.has(j)) continue;
+      used.add(j); path.push(j);
+      if (dfs()) return true;
+      used.delete(j); path.pop();
+    }
+    return false;
+  };
+  return dfs() ? path : bestOpen;
 }
 
 /**

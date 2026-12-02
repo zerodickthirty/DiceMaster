@@ -91,7 +91,7 @@ let lastRoundingMax = null;
 /** Short display name, numbered when a set has several of one type. */
 function dieName(d) {
   const same = settings.dice.filter((x) => x.type === d.type);
-  const base = d.type === 'd00' ? 'd%' : d.type;
+  const base = DICE[d.type]?.short || d.type.toUpperCase();
   return same.length > 1 ? `${base} #${same.indexOf(d) + 1}` : base;
 }
 
@@ -1139,7 +1139,7 @@ function download(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-const baseName = () => `${slug(settings.projectName)}-${dieName(activeEntry()).replace(/[^a-z0-9]+/gi, '')}-${settings.size}mm`;
+const baseName = () => `${slug(settings.projectName)}-${dieName(activeEntry()).replace(/%/g, 'Pct').replace(/[^a-z0-9]+/gi, '')}-${settings.size}mm`;
 $('#exportStl').onclick = () => lastResult && download(toSTL(lastResult.positions, lastResult.indices), `${baseName()}.stl`);
 $('#export3mf').onclick = () => lastResult && download(to3MF(lastResult.positions, lastResult.indices, baseName()), `${baseName()}.3mf`);
 
@@ -1150,7 +1150,7 @@ async function setMeshes() {
     const ok = await requestBuild({ all: true });
     if (!ok) throw new Error('build failed');
   }
-  return settings.dice.map((d) => ({ name: `${dieName(d)}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9%-]+/gi, ''), ...results.get(d.id) }));
+  return settings.dice.map((d) => ({ name: `${dieName(d).replace(/%/g, 'Pct')}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9-]+/gi, ''), ...results.get(d.id) }));
 }
 /** STEP is written on the main thread; give the status a frame to paint first. */
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));

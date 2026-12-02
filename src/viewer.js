@@ -127,12 +127,14 @@ export class Viewer {
     if (it.label) { it.group.remove(it.label); it.label.material.map.dispose(); it.label.material.dispose(); }
     it.nameText = name;
     const c = document.createElement('canvas');
-    c.width = 256; c.height = 96;
+    c.width = 512; c.height = 96;
     const ctx = c.getContext('2d');
-    ctx.font = '600 56px system-ui, sans-serif';
+    // Shrink long names (e.g. "D20 Spindown #2") to fit the label.
+    let px = 56;
+    do { ctx.font = `600 ${px}px system-ui, sans-serif`; px -= 2; } while (ctx.measureText(name || '').width > 496 && px > 20);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#5b606b';
-    ctx.fillText(name || '', 128, 48);
+    ctx.fillText(name || '', 256, 48);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     it.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, transparent: true }));
@@ -187,24 +189,30 @@ export class Viewer {
     } else {
       const perRow = ids.length <= 7 ? ids.length : Math.ceil(ids.length / 2);
       const gap = 6;
+      const labelSpace = 11;
       const rows = [];
       for (let i = 0; i < ids.length; i += perRow) rows.push(ids.slice(i, i + perRow));
-      const rowDepth = Math.max(...ids.map((id) => this.items.get(id).radius), 10) * 2 + gap + 8;
+      // Rows stack downward (not behind each other), each as tall as its
+      // largest die plus room for the name labels, so nothing overlaps.
+      let z = 0;
       rows.forEach((row, r) => {
-        const width = row.reduce((s, id) => s + this.items.get(id).radius * 2, 0) + gap * (row.length - 1);
+        const rMax = Math.max(...row.map((id) => this.items.get(id).radius));
+        if (r > 0) z -= rMax;
+        const width = row.reduce((sum, id) => sum + this.items.get(id).radius * 2, 0) + gap * (row.length - 1);
         let x = -width / 2;
         for (const id of row) {
           const it = this.items.get(id);
           x += it.radius;
           it.group.visible = true;
-          it.group.position.set(x, r * rowDepth, 0);
+          it.group.position.set(x, 0, z);
           if (it.label) {
             it.label.visible = true;
             it.label.position.set(0, 0, -it.radius - 4.5);
-            it.label.scale.set(12, 4.5, 1);
+            it.label.scale.set(24, 4.5, 1);
           }
           x += it.radius + gap;
         }
+        z -= rMax + labelSpace + gap;
       });
       for (const [id, it] of this.items) if (!ids.includes(id)) it.group.visible = false;
     }
@@ -219,6 +227,7 @@ export class Viewer {
     for (const it of this.items.values()) {
       if (!it.group.visible || !it.mesh) continue;
       box.expandByObject(it.mesh);
+      if (it.label?.visible) box.expandByPoint(it.label.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0, -3)));
     }
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());

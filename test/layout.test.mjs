@@ -346,6 +346,42 @@ test('faces are named by their default number (d4 corners: the number on top whe
   assert.ok(tight.warnings.some((w) => /^Face (1?\d|20):/.test(w)), tight.warnings[0]);
 });
 
+test('D20 Spindown: consecutive numbers share an edge, 1 sits beside 20, 20 on top', () => {
+  const plan = planLabels(settingsFor('d20spin'), font);
+  const { faces } = plan.die;
+  const at = (v) => plan.values.indexOf(String(v));
+  const touch = (i, j) => faces[i].vertIdx.filter((x) => faces[j].vertIdx.includes(x)).length >= 2;
+  for (let v = 1; v < 20; v++) assert.ok(touch(at(v), at(v + 1)), `${v} and ${v + 1} not adjacent`);
+  assert.ok(touch(at(1), at(20)), '1 not beside 20');
+  const top = [...faces.keys()].reduce((a, b) => (faces[b].normal[2] > faces[a].normal[2] ? b : a));
+  assert.equal(plan.values[top], '20');
+  assert.deepEqual([...plan.values].sort((a, b) => a - b), Array.from({ length: 20 }, (_, i) => String(i + 1)));
+});
+
+test('D100: 100 faces tangent to one sphere, every label placed, ambiguous pairs marked', () => {
+  const s = settingsFor('d100');
+  const plan = planLabels(s, font);
+  assert.equal(plan.die.faces.length, 100);
+  for (const f of plan.die.faces) for (const p of f.verts3) {
+    const d = f.normal[0] * p[0] + f.normal[1] * p[1] + f.normal[2] * p[2];
+    assert.ok(Math.abs(d - plan.die.inradius) < 1e-6);
+  }
+  assert.equal(plan.items.length, 100);
+  assert.ok(plan.items.every((it) => it.pos && it.scale > 1), `smallest ${Math.min(...plan.items.map((it) => it.scale))}`);
+  const mark = (t) => plan.items.find((it) => it.inst.text === t).opts.mark;
+  // Each reads as another label on the die when upside down.
+  for (const t of ['6', '9', '16', '91', '18', '81', '66', '99', '86', '98']) assert.notEqual(mark(t), 'none', t);
+  // "01" isn't a label, so 10 needs no mark.
+  assert.equal(mark('10'), 'none');
+});
+
+test('D100 mesh is watertight', () => {
+  const r = buildDieMesh(wasm, settingsFor('d100'), font);
+  assert.equal(r.stats.status, 'NoError');
+  assert.equal(r.stats.genus, 0);
+  assert.equal(meshReport(r.positions, r.indices).badEdges, 0);
+});
+
 test('font files: plain font gives one named face; WOFF2 gets a clear error', () => {
   const { facesFromFile: ff } = localFonts;
   const faces = ff(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
