@@ -271,6 +271,31 @@ export function placeLabel(analysis, label, s, opts) {
   return p;
 }
 
+/**
+ * Nearest allowed position to p for a label at scale s: p itself if the label
+ * fits there, otherwise the closest point at which it stays inside the
+ * region (margin respected). Used for user drags / nudges.
+ */
+export function clampTranslation(analysis, label, s, p) {
+  const { hps } = analysis;
+  if (!hps) return p;
+  const F = feasibleTranslations(hps, label.hull, s);
+  if (F.length === 0) return p;
+  if (F.length < 3) return polygonCentroid(F);
+  const inside = halfPlanes(F).every(({ n, d }) => dot(n, p) <= d + 1e-9);
+  if (inside) return p;
+  let best = null, bestD = Infinity;
+  for (let i = 0; i < F.length; i++) {
+    const a = F[i], b = F[(i + 1) % F.length];
+    const ab = sub(b, a);
+    const t = Math.max(0, Math.min(1, dot(sub(p, a), ab) / (dot(ab, ab) || 1)));
+    const q = add(a, mul(ab, t));
+    const dd = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (dd < bestD) { bestD = dd; best = q; }
+  }
+  return best;
+}
+
 /** Map a compass name or angle in degrees to a unit vector (face frame). */
 export function directionVector(dir) {
   const named = {

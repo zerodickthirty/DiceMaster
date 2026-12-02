@@ -60,7 +60,13 @@ function build(wasm, settings, font) {
     stats: { ...r.stats, ms },
     warnings: plan.warnings,
     faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u, v: f.v, flat: f.flat })),
-    labels: plan.items.map((it) => ({ face: it.fi, text: it.inst.text, scale: it.scale })),
+    // Per-label outline in face coordinates, for picking / dragging in the viewer.
+    labels: plan.items.map((it) => ({
+      face: it.fi, k: it.inst.k, text: it.inst.text, scale: it.scale,
+      // Effective offset from the automatic position (after margin clamping).
+      offset: it.pos && it.autoPos ? [it.pos[0] - it.autoPos[0], it.pos[1] - it.autoPos[1]] : [0, 0],
+      hull: it.pos ? it.label.hull.map(([x, y]) => [it.pos[0] + x * it.scale, it.pos[1] + y * it.scale]) : [],
+    })),
     texts: plan.texts, values: plan.values, contents: plan.contents, faceNames: plan.faceNames,
     roundingMax: plan.die.roundingMax, rounding: plan.die.rounding,
     overlays: overlays(plan),

@@ -52,6 +52,15 @@ export class Viewer {
     ro.observe(container);
     this.resize();
 
+    // Dragging a number of the selected face (capture phase, so the orbit
+    // controls don't also start rotating).
+    this.onLabelDrag = null;
+    const el = this.renderer.domElement;
+    el.addEventListener('pointerdown', (e) => this.startLabelDrag(e), { capture: true });
+    el.addEventListener('pointermove', (e) => this.moveLabelDrag(e));
+    el.addEventListener('pointerup', (e) => this.endLabelDrag(e));
+    el.addEventListener('pointercancel', (e) => this.endLabelDrag(e));
+
     let down = null;
     this.renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
     this.renderer.domElement.addEventListener('pointerup', (e) => {
@@ -105,7 +114,7 @@ export class Viewer {
 
   // ----------------------------------------------------------------- dice --
   /** Add or replace one die's mesh. */
-  setDie(dieId, { positions, indices, triLabel, faces, overlays, core }, name) {
+  setDie(dieId, { positions, indices, triLabel, faces, overlays, core, labels }, name) {
     let it = this.items.get(dieId);
     if (!it) {
       it = { group: new THREE.Group() };
@@ -126,6 +135,7 @@ export class Viewer {
     it.geo = geo;
     it.radius = geo.boundingSphere.radius;
     it.faces = faces;
+    it.labels = labels || [];
     it.triLabel = triLabel;
     it.overlays = overlays;
     this.applyColors(it);
@@ -424,8 +434,89 @@ export class Viewer {
     if (this.camera.up.distanceTo(new THREE.Vector3(0, 0, 1)) > 1e-6) this.setOrbitUp(new THREE.Vector3(0, 0, 1));
   }
 
+  // ------------------------------------------------------- label dragging --
+  /** Where a pointer ray meets the selected face's plane, in face coords. */
+  facePoint(e, f, it) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const n = new THREE.Vector3(...f.normal);
+    const o = new THREE.Vector3(...f.origin).add(it.group.position);
+    const hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, o), new THREE.Vector3());
+    if (!hit) return null;
+    if (ray.ray.direction.dot(n) > -0.05) return null; // face seen edge-on or from behind
+    const d = hit.sub(o);
+    const u = new THREE.Vector3(...f.u), v = f.v ? new THREE.Vector3(...f.v) : new THREE.Vector3().crossVectors(n, u);
+    return [d.dot(u), d.dot(v)];
+  }
+
+  /** The label of the selected face under the pointer (inside, or within 0.8 mm). */
+  labelAt(e) {
+    const it = this.active;
+    const f = it?.faces?.[this.selected];
+    if (!f || !this.onLabelDrag || !it.group.visible) return null;
+    const p = this.facePoint(e, f, it);
+    if (!p) return null;
+    let best = null, bestD = 0.8;
+    for (const l of it.labels) {
+      if (l.face !== this.selected || l.hull.length < 3) continue;
+      const d = distToConvex(p, l.hull);
+      if (d < bestD || (d === 0 && bestD === 0)) { best = l; bestD = d; }
+    }
+    return best ? { label: best, point: p, face: f, it } : null;
+  }
+
+  startLabelDrag(e) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const hit = this.labelAt(e);
+    if (!hit) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    this.renderer.domElement.setPointerCapture(e.pointerId);
+    this.drag = { pointerId: e.pointerId, face: this.selected, k: hit.label.k, start: hit.point, base: hit.label.offset || [0, 0], f: hit.face, it: hit.it };
+    this.renderer.domElement.style.cursor = 'grabbing';
+    this.onLabelDrag({ phase: 'start', face: this.drag.face, k: this.drag.k, offset: this.drag.base });
+  }
+
+  moveLabelDrag(e) {
+    if (!this.drag) {
+      // Hover feedback: a grab cursor over draggable numbers.
+      if (e.buttons === 0 && e.pointerType === 'mouse') this.renderer.domElement.style.cursor = this.labelAt(e) ? 'grab' : '';
+      return;
+    }
+    if (e.pointerId !== this.drag.pointerId) return;
+    const p = this.facePoint(e, this.drag.f, this.drag.it);
+    if (!p) return;
+    const off = [this.drag.base[0] + p[0] - this.drag.start[0], this.drag.base[1] + p[1] - this.drag.start[1]];
+    this.onLabelDrag({ phase: 'move', face: this.drag.face, k: this.drag.k, offset: off });
+  }
+
+  endLabelDrag(e) {
+    if (!this.drag || e.pointerId !== this.drag.pointerId) return;
+    const { face, k } = this.drag;
+    this.drag = null;
+    this.renderer.domElement.style.cursor = '';
+    this.onLabelDrag({ phase: 'end', face, k });
+  }
+
   /** World-space layout of every die, for exporting a set as one plate. */
   placements() {
     return this.order.filter((id) => this.items.has(id)).map((id) => ({ id, position: this.items.get(id).group.position.toArray() }));
   }
+}
+
+/** Distance from p to a convex polygon (0 if inside). */
+function distToConvex(p, poly) {
+  let inside = true, best = Infinity;
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const cr = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    if (cr !== 0) { if (!sign) sign = Math.sign(cr); else if (Math.sign(cr) !== sign) inside = false; }
+    const ab = [b[0] - a[0], b[1] - a[1]];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / ((ab[0] ** 2 + ab[1] ** 2) || 1)));
+    best = Math.min(best, Math.hypot(a[0] + ab[0] * t - p[0], a[1] + ab[1] * t - p[1]));
+  }
+  return inside ? 0 : best;
 }

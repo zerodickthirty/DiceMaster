@@ -493,6 +493,38 @@ test('blank core: too deep a core is skipped with a warning', () => {
   assert.ok(deep.plan.warnings.some((w) => /Core skipped/.test(w)));
 });
 
+test('nudge: label moves by the offset when there is room, and is clamped to the margin otherwise', () => {
+  const base = settingsFor('d6', { mode: 'center', sizeMode: 'fixed', size: 4, uniform: false });
+  const plain = planLabels(base, font);
+  const fi = plain.items[0].fi;
+  const small = planLabels({ ...base, faceOverrides: { [fi]: { nudge: { 0: [1.5, -1] } } } }, font);
+  const a = plain.items.find((x) => x.fi === fi).pos, b = small.items.find((x) => x.fi === fi).pos;
+  assert.ok(Math.abs(b[0] - a[0] - 1.5) < 1e-9 && Math.abs(b[1] - a[1] + 1) < 1e-9, `moved ${b[0] - a[0]}, ${b[1] - a[1]}`);
+  const far = { ...base, faceOverrides: { [fi]: { nudge: { 0: [50, 50] } } } };
+  const big = planLabels(far, font);
+  const it = big.items.find((x) => x.fi === fi);
+  const v = maxViolation(insetPolygon(it.face.flat, it.Li.margin), labelOutlines(it, font, far).flat(2));
+  assert.ok(v < 1e-3, `crosses margin by ${v}`);
+  // Pushed into the top-right corner of the allowed area.
+  const pts = labelOutlines(it, font, far).flat(2);
+  const region = insetPolygon(it.face.flat, it.Li.margin);
+  assert.ok(Math.abs(Math.max(...pts.map((q) => q[0])) - Math.max(...region.map((q) => q[0]))) < 0.02);
+  assert.ok(Math.abs(Math.max(...pts.map((q) => q[1])) - Math.max(...region.map((q) => q[1]))) < 0.02);
+  // Other faces untouched; per-label on multi-number D4 faces.
+  assert.deepEqual(big.items.find((x) => x.fi !== fi).pos, plain.items.find((x) => x.fi !== fi).pos);
+  const d4 = settingsFor('d4', {}, { d4Style: 'vertex' });
+  const d4a = planLabels(d4, font);
+  // Corner numbers sit pushed into their corners; nudge one toward the middle.
+  const dir = d4a.items.filter((x) => x.fi === 0)[1].inst.direction;
+  const step = [-dir[0] * 0.3, -dir[1] * 0.3];
+  const d4b = planLabels({ ...d4, faceOverrides: { 0: { nudge: { 1: step } } } }, font);
+  const moved = d4b.items.filter((x) => x.fi === 0).map((x, i) => {
+    const q = d4a.items.filter((y) => y.fi === 0)[i].pos;
+    return Math.hypot(x.pos[0] - q[0], x.pos[1] - q[1]);
+  });
+  assert.deepEqual(moved.map((m) => +m.toFixed(6)), [0, 0.3, 0]);
+});
+
 test('font files: plain font gives one named face; WOFF2 gets a clear error', () => {
   const { facesFromFile: ff } = localFonts;
   const faces = ff(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));

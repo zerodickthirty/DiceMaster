@@ -241,6 +241,22 @@ worker.onmessage = (e) => {
   results.set(r.dieId, r);
   viewer.setDie(r.dieId, r, dieName(entry));
   if (r.dieId === settings.activeDie) {
+    if (settleNudges && r.id === reqId) {
+      // A drag past the margin is held at the edge; keep the stored offset
+      // equal to where the number actually is, so moving back responds
+      // immediately and the face editor shows the real position.
+      settleNudges = false;
+      nudgeLimited = false;
+      for (const l of r.labels) {
+        const want = settings.faceOverrides[l.face]?.nudge?.[l.k];
+        if (want && Math.hypot(want[0] - l.offset[0], want[1] - l.offset[1]) > 1e-3) {
+          nudgeLimited = true;
+          setNudge(l.face, l.k, l.offset);
+        }
+      }
+      syncActive();
+      setTimeout(renderFaceEditor, 0);
+    }
     lastResult = r;
     lastTexts = r.texts;
     lastContents = r.contents || [];
@@ -455,6 +471,53 @@ viewer.setOrder(settings.dice.map((d) => d.id));
 viewer.setActive(settings.activeDie);
 viewer.setMode(settings.viewMode);
 viewer.onPick = (dieId, idx) => activateDie(dieId, idx);
+
+// Dragging numbers on the selected face: stored as an offset from the
+// automatic position (faceOverrides[face].nudge[k]); the build keeps it
+// inside the margin. Builds are throttled while dragging.
+let dragBuildAt = 0, dragTimer = 0, settleNudges = false;
+let nudgeLimited = false;
+function setNudge(face, k, offset) {
+  const ov = settings.faceOverrides[face] = { ...(settings.faceOverrides[face] || {}) };
+  const nudge = { ...(ov.nudge || {}) };
+  if (offset && (Math.abs(offset[0]) > 1e-4 || Math.abs(offset[1]) > 1e-4)) nudge[k] = [+offset[0].toFixed(3), +offset[1].toFixed(3)];
+  else delete nudge[k];
+  if (Object.keys(nudge).length) ov.nudge = nudge; else delete ov.nudge;
+  if (!Object.keys(ov).length) delete settings.faceOverrides[face];
+}
+viewer.onLabelDrag = ({ phase, face, k, offset }) => {
+  viewer.lastDragK = k;
+  if (phase === 'move') {
+    setNudge(face, k, offset);
+    const now = performance.now();
+    clearTimeout(dragTimer);
+    if (now - dragBuildAt > 140) { dragBuildAt = now; syncActive(); requestBuild(); }
+    else dragTimer = setTimeout(() => { dragBuildAt = performance.now(); syncActive(); requestBuild(); }, 140);
+  } else if (phase === 'end') {
+    clearTimeout(dragTimer);
+    settleNudges = true; // once the build lands, store where it really ended up
+    rebuild();
+    renderFaceEditor();
+  }
+};
+// Arrow keys nudge the selected face's number (Shift = bigger steps).
+document.addEventListener('keydown', (e) => {
+  if (selectedFace == null || !e.key.startsWith('Arrow') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = document.activeElement;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA')) return;
+  e.preventDefault();
+  const step = e.shiftKey ? 0.5 : 0.1;
+  const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+  const lbl = (lastResult?.labels || []).find((l) => l.face === selectedFace && l.k === (viewer.lastDragK ?? 0))
+    || (lastResult?.labels || []).find((l) => l.face === selectedFace);
+  if (!lbl) return;
+  const cur = lbl.offset || [0, 0];
+  settleNudges = true;
+  setNudge(selectedFace, lbl.k, [cur[0] + d[0], cur[1] + d[1]]);
+  lbl.offset = [cur[0] + d[0], cur[1] + d[1]]; // keep stepping before the rebuild lands
+  rebuild();
+  renderFaceEditor();
+});
 
 // Generic control builders. Each binds to obj[key] and calls onChange.
 function field(label, input, hint) {
@@ -1243,6 +1306,27 @@ function renderFaceEditor() {
       label: 'Marker', onChange: () => { ov.mark = m.mark === 'auto' ? undefined : m.mark; commit(); },
     }));
   }
+
+  // Dragged / nudged position.
+  const nudges = Object.entries(ov.nudge || {});
+  const posRow = document.createElement('div');
+  posRow.className = 'face-head';
+  posRow.innerHTML = `<span class="lbl">${nudges.length
+    ? `Position · <b>moved ${nudges.map(([, [x, y]]) => `${x >= 0 ? '+' : ''}${x.toFixed(2)}, ${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`).join('; ')}</b>`
+    : 'Position · drag the number on the die, or use the arrow keys'}</span>`;
+  if (nudgeLimited) {
+    const tip = document.createElement('p');
+    tip.className = 'muted small';
+    tip.textContent = 'Held at the edge margin. Numbers sized "Fit to Space" fill the face; use Fixed Height, a smaller Fill, or a smaller margin to move them further.';
+    el.appendChild(posRow); el.appendChild(tip);
+  }
+  if (nudges.length) {
+    const rp = document.createElement('button');
+    rp.type = 'button'; rp.className = 'link'; rp.textContent = 'Reset Position';
+    rp.onclick = () => { delete ov.nudge; nudgeLimited = false; commit(); renderFaceEditor(); };
+    posRow.appendChild(rp);
+  }
+  if (!posRow.parentNode) el.appendChild(posRow);
 
   const sc = { pct: Math.round((ov.scale ?? 1) * 100) };
   el.appendChild(num(sc, 'pct', { label: 'Size on this face', min: 20, max: 300, step: 5, unit: '%',

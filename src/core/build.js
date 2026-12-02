@@ -6,7 +6,7 @@ import { buildDie, defaultLabels, d4VertexLabels, shrunkSolid, v3 } from './dice
 import { buildLabel, buildGraphicLabel, rotateLabel, needsOrientationMark } from './text.js';
 import { draftedSolid } from './draft.js';
 import {
-  analyzeLabel, placeLabel, directionVector, nearestCorner, polygonCentroid, sub,
+  analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub,
 } from './layout.js';
 
 export const DEFAULT_LAYOUT = {
@@ -287,6 +287,7 @@ export function planLabels(settings, font) {
       instances.push({ ...r, cornerIdx: null, direction: justifyDir(), L });
     }
 
+    instances.forEach((inst, k) => { inst.k = k; });
     for (const inst of instances) {
       const { L: Li } = inst;
       const mark = inst.graphic ? 'none' : (inst.mark
@@ -340,6 +341,12 @@ export function planLabels(settings, font) {
       // Too big for its corner/edge cell: fall back to the whole face.
       it.analysis = analyzeLabel(it.face.flat, it.label, { ...it.lopts, cornerIdx: null, cell: null });
       p = placeLabel(it.analysis, it.label, s, it.lopts);
+    }
+    // User drag / arrow-key offset for this label, kept inside the margin.
+    it.autoPos = p;
+    const nudge = settings.faceOverrides?.[it.fi]?.nudge?.[it.inst.k];
+    if (p && nudge && (nudge[0] || nudge[1])) {
+      p = clampTranslation(it.analysis, it.label, s, [p[0] + nudge[0], p[1] + nudge[1]]);
     }
     it.pos = p;
   }
