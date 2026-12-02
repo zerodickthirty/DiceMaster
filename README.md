@@ -35,6 +35,18 @@ D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 
 ![All dice types](docs/images/dice-lineup.png)
 
+More shapes:
+
+- **D2:** a coin, with adjustable thickness.
+- **D3:** a triangular barrel with pointed ends.
+- **Barrel:** any number of sides from 3 to 20. Numbers read along the length.
+- **D7:** a pentagonal prism, with adjustable height.
+- **D14 and D16:** trapezohedra, like a longer D10.
+- **D24:** a tetrakis hexahedron (24 identical triangles).
+- **D30:** a rhombic triacontahedron (30 identical rhombi).
+
+![D2, D3, Barrel, D7, D14, D16, D24 and D30](docs/images/more-shapes.png)
+
 ### Whole dice sets, glyphs in one place, and project files
 A project is a **set** of dice. Each die keeps its own type, size and face edits, while font,
 placement, edges, depth, draft, glyphs and images are shared. Switch to **Whole set** to see every
@@ -122,6 +134,51 @@ Sharp edges, or rounded edges with a true constant-radius fillet you type in. En
 with adjustable depth or height.
 
 ![Edges and emboss](docs/images/edges-emboss.png)
+
+### Engraving styles, borders and chamfers
+- **Solid:** the usual engraving, with a flat floor (or a flat top when embossed).
+- **V-groove:** the walls slope at an angle you choose until they meet, like a chisel or V-bit. Wide strokes go deeper and thin strokes stay shallow, capped at the depth.
+- **Outline:** only a band around the edge of each character, with the width you set.
+- **Face borders:** a single or double ring around every numbered face, engraved or embossed like the numbers. Numbers keep clear of the border automatically.
+- **Chamfered edges:** a flat bevel along every edge, as an alternative to sharp or rounded edges.
+
+![V-groove engraving](docs/images/vgroove.png)
+![Double border on chamfered edges](docs/images/border-chamfer.png)
+![Outline numbers](docs/images/outline.png)
+
+### Style presets
+Apply a complete look (font, engraving, edges and placement) in one click. Six presets are built in
+(Classic, Sharp & Clean, Chiselled, Raised, Framed, Sci-Fi Outline). **Save Current Look** stores your own preset. Saved presets are kept in the browser for every project and are also included in project files. Presets apply to the whole set or to one die, and never change die shapes, sizes or numbers.
+
+![Style presets](docs/images/presets.png)
+
+### Per-die settings
+Switch the editing scope from **Whole Set** to **This Die** to give one die its own font, engraving,
+depth, draft, edges or placement. Fields with their own value are marked, and **Reset to Set** clears them.
+
+![Per-die overrides](docs/images/per-die-overrides.png)
+
+### Look at a face, drag numbers
+Selecting a face turns the view to look straight at it, with the numbers upright. Drag a number on the
+die to move it, or nudge it with the arrow keys (Shift for bigger steps). It always stays inside the margin.
+**Reset Position** puts it back.
+
+![Looking at a face](docs/images/look-at-face.png)
+![Dragging a number](docs/images/drag-numbers.png)
+
+### Balance check
+The **Balance** section measures each finished die's centre of mass against the same die without
+numbers. It reports the offset in µm, rates it, and names the heavy face. **Even out engraving
+volume** cuts faces with more ink (like "20") a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume. On a D20 this typically takes the offset from about 24 µm to 3 µm.
+
+![Balance report](docs/images/balance.png)
+
+### Undo, share links and pictures
+- **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z.
+- **Share:** copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link.
+- **Picture (PNG):** saves the die, or the whole set, without margins or selection marks. You choose 1200, 2400 or 4000 px; a transparent, preview-coloured or white background; and the preview's shape, cropped to the dice, or square. Square pictures of a set arrange the dice in a grid.
+
+![Picture export](docs/images/picture-export.png)
 
 ### Print-ready meshes
 - Every build is checked to be watertight and manifold, and the result is shown in the status bar.
