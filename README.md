@@ -61,7 +61,7 @@ assembling them.
 - The core's edges follow the die's rounding exactly, with the radius reduced by the inset.
 - **Fit clearance** adds a gap between core and cavity for separate printing. Use 0 for printing both together.
 - **X-ray preview** shows the core inside a see-through die.
-- 3MF places each core inside its die as a separate part, ready for a second filament. STL and STEP include the core files and solids. In STEP, the die is a proper solid with an internal cavity.
+- Exports include each core as its own solid: placed beside its die on the plate (3MF and STEP) or in its own file (STL). In STEP, the die is a proper solid with an internal cavity.
 
 ![Blank core inside a D20](docs/images/blank-core.png)
 

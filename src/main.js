@@ -628,7 +628,7 @@ function buildPanel() {
     );
     const note = document.createElement('p');
     note.className = 'muted small';
-    note.textContent = 'Exports include the cores: 3MF places each core inside its die as a separate part (assign a second filament in your slicer); STL and STEP add core files/solids.';
+    note.textContent = 'Exports include each core as its own solid, placed beside its die (3MF and STEP) or in its own file (STL).';
     bCore.append(note);
   }
 
@@ -1194,8 +1194,8 @@ $('#exportStl').onclick = async () => {
   if (parts.length === 1) download(toSTL(parts[0].positions, parts[0].indices), `${baseName()}.stl`);
   else download(await stlZip(parts), `${baseName()}-stl.zip`);
 };
-// 3MF: die and core stay in place as separate parts (multi-material ready).
-$('#export3mf').onclick = () => lastResult && download(to3MFMulti(dieParts(lastResult, baseName()).map((p) => ({ ...p, offset: [0, 0, 0] }))), `${baseName()}.3mf`);
+// 3MF: die and core side by side on the bed as separate solids.
+$('#export3mf').onclick = () => lastResult && download(to3MFMulti(plateLayout(dieParts(lastResult, baseName()))), `${baseName()}.3mf`);
 
 /** Build anything not yet built, then hand back every die's mesh. */
 async function setMeshes() {
@@ -1206,13 +1206,13 @@ async function setMeshes() {
   }
   return settings.dice.map((d) => ({ name: `${dieName(d).replace(/%/g, 'Pct')}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9-]+/gi, ''), ...results.get(d.id) }));
 }
-/** Set laid out on a plate; each core sits inside its die. */
+/** Every die and core of the set as separate solids, laid out flat on a plate. */
 async function setParts() {
-  const dice = plateLayout(await setMeshes());
-  return dice.flatMap((d) => [
-    { name: d.name, positions: d.positions, indices: d.indices, offset: d.offset },
-    ...(d.core ? [{ name: `${d.name}-core`, positions: d.core.positions, indices: d.core.indices, offset: d.offset }] : []),
+  const parts = (await setMeshes()).flatMap((d) => [
+    { name: d.name, positions: d.positions, indices: d.indices },
+    ...(d.core ? [{ name: `${d.name}-core`, positions: d.core.positions, indices: d.core.indices }] : []),
   ]);
+  return plateLayout(parts);
 }
 /** STEP is written on the main thread; give the status a frame to paint first. */
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -1220,7 +1220,7 @@ $('#exportStep').onclick = async () => {
   if (!lastResult) return;
   setStatus('busy', 'Writing STEP…');
   await nextFrame();
-  download(toSTEP(dieParts(lastResult, baseName()), { name: baseName() }), `${baseName()}.step`);
+  download(toSTEP(plateLayout(dieParts(lastResult, baseName())), { name: baseName() }), `${baseName()}.step`);
   showStatus();
 };
 $('#exportSetStep').onclick = async () => {
