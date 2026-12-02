@@ -34,7 +34,7 @@ const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all pro
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderInset', 'balance', 'edges', 'rounding', 'chamfer'];
-const UI_KEYS = ['fontKey', 'presets', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['fontKey', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -88,7 +88,7 @@ const save = () => {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['presets', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -990,7 +990,12 @@ function buildPanel() {
   const ink = document.createElement('input');
   ink.type = 'color'; ink.value = settings.ink || '#1f2a44';
   ink.oninput = () => { settings.ink = ink.value; viewer.setInk(ink.value); save(); };
+  settings.pictureWidth ??= '2400'; settings.pictureBg ??= 'transparent'; settings.pictureShape ??= 'view';
+  const picSave = () => save();
   bV.append(
+    select(settings, 'pictureWidth', [['1200', '1200 px wide'], ['2400', '2400 px wide'], ['4000', '4000 px wide']], { label: 'Picture size', onChange: picSave }),
+    select(settings, 'pictureBg', [['transparent', 'Transparent'], ['stage', 'Like the Preview'], ['white', 'White']], { label: 'Picture background', onChange: picSave }),
+    select(settings, 'pictureShape', [['view', 'Same as the Preview'], ['fit', 'Cropped to the Dice'], ['square', 'Square, Cropped to the Dice']], { label: 'Picture shape', onChange: picSave }),
     field('Die color', color),
     field('Number color (preview only)', ink),
     check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
@@ -1788,6 +1793,51 @@ async function setMeshes() {
 }
 /** STEP is written on the main thread; give the status a frame to paint first. */
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+$('#exportPng').onclick = exportPicture;
+async function exportPicture() {
+  const width = Number(settings.pictureWidth) || 2400;
+  const rect = $('#view').getBoundingClientRect();
+  const aspect = rect.width / Math.max(rect.height, 1);
+  const shape = settings.pictureShape || 'view';
+  const bg = settings.pictureBg === 'transparent' ? null : settings.pictureBg === 'white' ? '#ffffff' : getComputedStyle(document.body).getPropertyValue('--stage').trim() || '#dcdad4';
+  try {
+    let blob;
+    if (shape === 'view') {
+      blob = await viewer.snapshot({ width, height: Math.round(width / aspect), background: bg });
+    } else {
+      // Render large on transparent, crop to the dice, then pad (square or
+      // a small margin) and scale to the requested width.
+      const rw = Math.min(8192, width * 2), rh = Math.round(rw / aspect);
+      const raw = await createImageBitmap(await viewer.snapshot({ width: rw, height: rh, background: null, grid: shape === 'square' }));
+      const c = document.createElement('canvas'); c.width = rw; c.height = rh;
+      const cx = c.getContext('2d'); cx.drawImage(raw, 0, 0);
+      const px = cx.getImageData(0, 0, rw, rh).data;
+      let x0 = rw, y0 = rh, x1 = -1, y1 = -1;
+      for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+        if (px[(y * rw + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+      if (x1 < 0) { x0 = 0; y0 = 0; x1 = rw - 1; y1 = rh - 1; }
+      const cw = x1 - x0 + 1, ch = y1 - y0 + 1, pad = 0.06 * Math.max(cw, ch);
+      let ow = cw + 2 * pad, oh = ch + 2 * pad;
+      if (shape === 'square') ow = oh = Math.max(ow, oh);
+      const k = width / ow;
+      const out = document.createElement('canvas');
+      out.width = width; out.height = Math.round(oh * k);
+      const ox = out.getContext('2d');
+      if (bg) { ox.fillStyle = bg; ox.fillRect(0, 0, out.width, out.height); }
+      ox.imageSmoothingQuality = 'high';
+      ox.drawImage(c, x0, y0, cw, ch, (out.width - cw * k) / 2, (out.height - ch * k) / 2, cw * k, ch * k);
+      blob = await new Promise((res) => out.toBlob(res, 'image/png'));
+      raw.close?.();
+    }
+    const img = await createImageBitmap(blob);
+    const what = settings.viewMode === 'set' ? 'set' : dieName(activeEntry()).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    download(blob, `${slug(settings.projectName)}-${what}.png`);
+    setStatus('ok', `Saved a ${img.width} × ${img.height} picture`);
+  } catch (err) {
+    setStatus('err', `Could not save the picture: ${err.message}`);
+  }
+}
 $('#exportStep').onclick = async () => {
   if (!lastResult) return;
   setStatus('busy', 'Writing STEP…');

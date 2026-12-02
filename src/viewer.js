@@ -222,7 +222,7 @@ export class Viewer {
         if (it.label) it.label.visible = false;
       }
     } else {
-      const perRow = ids.length <= 7 ? ids.length : Math.ceil(ids.length / 2);
+      const perRow = this.perRowOverride || (ids.length <= 7 ? ids.length : Math.ceil(ids.length / 2));
       const gap = 6;
       const labelSpace = 11;
       const rows = [];
@@ -254,6 +254,43 @@ export class Viewer {
     this.updateRing();
     this.updateOverlays();
     this.updateHighlight();
+  }
+
+  /**
+   * Render the current view to a PNG blob at `width` × `height` pixels,
+   * without the editing aids (selection ring, face highlight, margin
+   * overlays). background: CSS colour, or null for transparent.
+   */
+  async snapshot({ width, height, background = null, names = true, fitView = false, grid = false }) {
+    const r = this.renderer;
+    if (grid && this.mode === 'set') { this.perRowOverride = Math.ceil(Math.sqrt(this.order.length)); this.layout(); fitView = true; }
+    const hidden = [this.ring, this.highlight, ...[...this.items.values()].flatMap((it) => [it.overlayGroup, it.wire, names ? null : it.label])]
+      .filter((o) => o && o.visible);
+    hidden.forEach((o) => { o.visible = false; });
+    const prev = { ratio: r.getPixelRatio(), size: r.getSize(new THREE.Vector2()), aspect: this.camera.aspect,
+      pos: this.camera.position.clone(), target: this.controls.target.clone(), clear: r.getClearColor(new THREE.Color()), alpha: r.getClearAlpha() };
+    try {
+      r.setPixelRatio(1);
+      r.setSize(width, height, false);
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      if (fitView) this.fit();
+      this.camera.lookAt(this.controls.target);
+      if (background) r.setClearColor(new THREE.Color(background), 1); else r.setClearColor(0x000000, 0);
+      r.render(this.scene, this.camera);
+      return await new Promise((res) => r.domElement.toBlob(res, 'image/png'));
+    } finally {
+      hidden.forEach((o) => { o.visible = true; });
+      r.setClearColor(prev.clear, prev.alpha);
+      r.setPixelRatio(prev.ratio);
+      r.setSize(prev.size.x, prev.size.y, false);
+      this.camera.aspect = prev.aspect;
+      if (this.perRowOverride) { this.perRowOverride = 0; this.layout(); }
+      this.camera.position.copy(prev.pos);
+      this.controls.target.copy(prev.target);
+      this.camera.lookAt(prev.target);
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   /** Frame everything that's visible. */
