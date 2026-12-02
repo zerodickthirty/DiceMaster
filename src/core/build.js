@@ -37,7 +37,8 @@ export const DEFAULT_SETTINGS = {
   tracking: 0.04,        // extra glyph spacing in cap heights
   kerning: true,
   orientationMark: 'underline', // 'none' | 'underline' | 'dot'
-  d4Style: 'vertex',     // 'vertex' | 'face'
+  d4Style: 'vertex',     // 'vertex' (corners, read top) | 'edge' (edges, read bottom) | 'face'
+  crystalLength: 2.6,    // D4 Crystal overall length, × width
   curveTolerance: 0.005, // mm chord error for glyph curves
   sphereDetail: 8,       // edge-rounding subdivisions per face-pair arc
   labels: null,          // per-face text overrides (array) or null for default
@@ -58,8 +59,9 @@ export function glyphKey(type, value) {
 
 /** Values a die shows, in face order (d4 corner style: its corner numbers). */
 export function dieValues(die, settings) {
-  if (settings.type === 'd4' && settings.d4Style === 'vertex') return ['1', '2', '3', '4'];
-  return settings.labels && settings.labels.length === die.faces.length ? settings.labels : defaultLabels(die);
+  if (settings.type === 'd4' && settings.d4Style !== 'face') return ['1', '2', '3', '4'];
+  const labels = settings.labels && settings.labels.length === die.faces.length ? settings.labels : defaultLabels(die);
+  return labels.filter((v) => v != null);
 }
 
 /** Edge radius actually used. */
@@ -80,18 +82,17 @@ function faceMatrix(f) {
  * cylinders, instead of the lumpy facets of a generic UV sphere.
  */
 function roundedBodyPoints(die, r, detail) {
-  const k = (die.inradius - r) / die.inradius;
   const pts = [];
-  die.verts.forEach((vert, vi) => {
-    const around = die.faces.filter((f) => f.vertIdx.includes(vi));
-    // Order adjacent face normals around the vertex direction.
-    const axis = v3.norm(vert);
+  // die.roundCenters: corners of the solid shrunk by r, each with the
+  // normals of the faces meeting there (see buildDie).
+  for (const { center, normals } of die.roundCenters) {
+    // Order adjacent face normals around the corner's outward direction.
+    const axis = v3.norm(normals.reduce(v3.add, [0, 0, 0]));
     const t = Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
     const e1 = v3.norm(v3.cross(t, axis)), e2 = v3.cross(axis, e1);
-    const ns = around.map((f) => f.normal)
+    const ns = normals.slice()
       .sort((a, b) => Math.atan2(v3.dot(a, e2), v3.dot(a, e1)) - Math.atan2(v3.dot(b, e2), v3.dot(b, e1)));
-    const c = v3.norm(ns.reduce(v3.add, [0, 0, 0]));
-    const center = v3.mul(vert, k);
+    const c = axis;
     const N = detail;
     for (let i = 0; i < ns.length; i++) {
       const a = ns[i], b = ns[(i + 1) % ns.length];
@@ -102,7 +103,7 @@ function roundedBodyPoints(die, r, detail) {
         pts.push(v3.add(center, v3.mul(d, r)));
       }
     }
-  });
+  }
   return pts;
 }
 
@@ -192,15 +193,18 @@ export function planLabels(settings, font) {
   };
 
   const vertexStyle = settings.type === 'd4' && settings.d4Style === 'vertex';
+  const edgeStyle = settings.type === 'd4' && settings.d4Style === 'edge';
+  const multi = vertexStyle || edgeStyle; // several numbers per face
   const d4v = vertexStyle ? d4VertexLabels(die) : null;
   const resolved = die.faces.map((_, i) => resolve(texts[i], faceOv(i)));
   // A face's name is the number it shows by default. On a corner-numbered
   // d4 that's the number which reads on top when the face is down: the one
   // corner number not printed on it.
   const defaults = defaultLabels(die);
+  let blank = 0;
   const faceNames = die.faces.map((f, i) => (vertexStyle
     ? String([1, 2, 3, 4].find((n) => !f.vertIdx.includes(n - 1)))
-    : String(defaults[i])));
+    : defaults[i] != null ? String(defaults[i]) : `T${++blank}`)); // T = unnumbered tip faces
   const allTexts = resolved.map((r) => r.text);
 
   die.faces.forEach((face, fi) => {
@@ -219,7 +223,29 @@ export function planLabels(settings, font) {
     };
     const instances = [];
     const r = resolved[fi];
-    if (vertexStyle && !faceOv(fi).graphic) {
+    if (edgeStyle && !faceOv(fi).graphic) {
+      // Read-the-bottom D4: along each edge, the number of the face on the
+      // other side of it. With the die resting on face B, all three visible
+      // faces show B's number along their bottom edges.
+      const poly = flat;
+      poly.forEach((p, k) => {
+        const q = poly[(k + 1) % poly.length];
+        const a = face.vertIdx[k], b = face.vertIdx[(k + 1) % poly.length];
+        const nb = die.faces.findIndex((g, j) => j !== fi && g.vertIdx.includes(a) && g.vertIdx.includes(b));
+        if (nb < 0) return;
+        const rc = resolve(String(defaults[nb]), { text: faceOv(fi).edgeTexts?.[k] });
+        const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+        const dir = sub(mid, centroid);
+        const l = Math.hypot(dir[0], dir[1]);
+        instances.push({
+          ...rc, text: rc.graphic ? (rc.graphic.name || 'image') : rc.text,
+          cornerIdx: null, cell: [p, q, centroid], direction: [dir[0] / l, dir[1] / l],
+          // Upright when this edge is at the bottom: "up" points away from it.
+          angle: Math.atan2(-dir[1], -dir[0]) - Math.PI / 2,
+          L: { ...L, mode: 'justify' },
+        });
+      });
+    } else if (vertexStyle && !faceOv(fi).graphic) {
       d4v[fi].forEach((value, ci) => {
         const rc = resolve(value, { text: faceOv(fi).cornerTexts?.[ci] });
         const dir = sub(flat[ci], centroid);
@@ -242,18 +268,19 @@ export function planLabels(settings, font) {
     for (const inst of instances) {
       const { L: Li } = inst;
       const mark = inst.graphic ? 'none' : (inst.mark
-        ?? (needsOrientationMark(inst.text, vertexStyle ? [] : allTexts) ? settings.orientationMark : 'none'));
+        ?? (needsOrientationMark(inst.text, multi ? [] : allTexts) ? settings.orientationMark : 'none'));
       const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.003 };
       const base = inst.graphic ? buildGraphicLabel(inst.graphic) : buildLabel(font, inst.text, opts);
       if (!base) { warnings.push(`Face ${faceNames[fi]}: "${inst.text}" has no drawable glyphs in this font`); continue; }
       let ang = (Li.rotation * Math.PI) / 180;
-      if (Li.mode === 'justify' && Li.orient === 'toward') {
+      if (inst.angle != null) ang += inst.angle;
+      else if (Li.mode === 'justify' && Li.orient === 'toward') {
         ang += Math.atan2(inst.direction[1], inst.direction[0]) - Math.PI / 2;
       }
       const label = rotateLabel(base, ang);
       const lopts = {
         mode: Li.mode, margin: Li.margin, offset: [Li.offsetX, Li.offsetY],
-        direction: inst.direction, cornerIdx: inst.cornerIdx, centerOn: Li.centerOn,
+        direction: inst.direction, cornerIdx: inst.cornerIdx, cell: inst.cell, centerOn: Li.centerOn,
       };
       const analysis = analyzeLabel(flat, label, lopts);
       if (analysis.fit <= 0) {
@@ -287,9 +314,9 @@ export function planLabels(settings, font) {
     }
     it.scale = s;
     let p = placeLabel(it.analysis, it.label, s, it.lopts);
-    if (!p && it.lopts.cornerIdx != null) {
-      // Too big for the corner cell: fall back to the whole face.
-      it.analysis = analyzeLabel(it.face.flat, it.label, { ...it.lopts, cornerIdx: null });
+    if (!p && (it.lopts.cornerIdx != null || it.lopts.cell)) {
+      // Too big for its corner/edge cell: fall back to the whole face.
+      it.analysis = analyzeLabel(it.face.flat, it.label, { ...it.lopts, cornerIdx: null, cell: null });
       p = placeLabel(it.analysis, it.label, s, it.lopts);
     }
     it.pos = p;
@@ -302,10 +329,12 @@ export function planLabels(settings, font) {
       `reduced to ${min.toFixed(2)} mm${items[0].Li.uniform ? ' on all faces (uniform)' : ''}.`,
     );
   }
-  const contents = resolved.map((r, i) => (vertexStyle && !faceOv(i).graphic
-    ? { text: d4v[i].join(' ') }
+  const contents = resolved.map((r, i) => (multi && !faceOv(i).graphic
+    ? { text: plan_texts_for(i) }
     : r.graphic ? { graphic: r.graphic.name } : { text: r.text }));
   return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase };
+
+  function plan_texts_for(i) { return items.filter((it) => it.fi === i).map((it) => it.inst.text).join(' '); }
 }
 
 /**

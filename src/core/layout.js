@@ -190,6 +190,10 @@ function extremePoint(poly, u) {
 
 export const bboxCenter = (b) => [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
 
+function orderCCWPoly(poly) {
+  return polygonArea(poly) < 0 ? poly.slice().reverse() : poly;
+}
+
 /**
  * Region a label may occupy when justified toward a corner: the part of the
  * face closer to that corner than to the others (vertex, adjacent edge
@@ -227,9 +231,11 @@ export function analyzeLabel(face, label, opts) {
     const target = add(polygonCentroid(face), opts.offset || [0, 0]);
     return { fit: maxScaleAnchored(hps, label.hull, c, target), region, hps, c, target };
   }
-  if (opts.mode === 'justify' && opts.cornerIdx != null) {
-    // Restrict to the corner's cell so neighbouring corner labels can't overlap.
-    const cell = intersectHalfPlanes([...hps, ...halfPlanes(cornerCell(face, opts.cornerIdx))]);
+  if (opts.mode === 'justify' && (opts.cornerIdx != null || opts.cell)) {
+    // Restrict to the corner's (or edge's) cell so neighbouring labels on the
+    // same face can't overlap.
+    const cellPoly = opts.cell ? orderCCWPoly(opts.cell) : cornerCell(face, opts.cornerIdx);
+    const cell = intersectHalfPlanes([...hps, ...halfPlanes(cellPoly)]);
     if (cell.length >= 3) {
       hps = halfPlanes(cell);
       return { fit: maxScaleAnywhere(hps, label.hull), region: cell, hps, c };

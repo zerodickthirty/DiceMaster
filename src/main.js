@@ -30,13 +30,13 @@ const BUILTIN_FONTS = [
 // edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'labels', 'faceOverrides'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'labels', 'faceOverrides'];
 const UI_KEYS = ['fontKey', 'color', 'ink', 'showOverlay', 'showWire', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', labels: null, faceOverrides: {} });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, labels: null, faceOverrides: {} });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
@@ -560,8 +560,18 @@ function buildPanel() {
       hint: 'Apex height relative to ring radius. 1.809 is the dual of a uniform antiprism.' }));
   }
   if (settings.type === 'd4') {
-    bDie.append(seg(settings, 'd4Style', [['vertex', 'Numbers at corners'], ['face', 'One per face']], {
-      label: 'd4 style', onChange: () => { buildPanel(); rebuild(); } }));
+    bDie.append(select(settings, 'd4Style', [
+      ['vertex', 'Numbers at Corners (Read the Top)'],
+      ['edge', 'Numbers at Edges (Read the Bottom)'],
+      ['face', 'One Number per Face'],
+    ], {
+      label: 'D4 Numbering', onChange: () => { selectFace(null); buildPanel(); rebuild(); },
+      hint: 'Corners: the number at the top point is the roll. Edges: the number along the bottom edge of each visible face is the roll. One per face: the number on the face that lands down (or up) is the roll.' }));
+  }
+  if (settings.type === 'd4crystal') {
+    settings.crystalLength ??= 2.6;
+    bDie.append(num(settings, 'crystalLength', { label: 'Length', min: 1.6, max: 4, step: 0.05, unit: '× w', onChange,
+      hint: 'Overall length as a multiple of the width. The pointed ends take half a width each.' }));
   }
 
   // Characters
@@ -906,7 +916,9 @@ function renderFaceChips() {
     const t = lastTexts[i];
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = lastContents[i]?.graphic ? '🖼' : (settings.type === 'd4' && settings.d4Style === 'vertex' ? lastFaceNames[i] ?? `${i + 1}` : t);
+    const multiD4 = settings.type === 'd4' && settings.d4Style !== 'face';
+    b.textContent = lastContents[i]?.graphic ? '🖼' : multiD4 ? lastFaceNames[i] ?? `${i + 1}` : (t ?? lastFaceNames[i] ?? '·');
+    if (t == null && !multiD4 && !lastContents[i]?.graphic) b.classList.add('blank');
     b.title = faceLabel(i);
     if (i === selectedFace) b.classList.add('on');
     if (settings.faceOverrides[i]) b.classList.add('edited');
@@ -963,7 +975,7 @@ function renderFaceEditor() {
       label: 'Image', onChange: () => { ov.graphic = g.id; commit(); },
     }));
   } else {
-    if (!(settings.type === 'd4' && settings.d4Style === 'vertex')) {
+    if (!(settings.type === 'd4' && settings.d4Style !== 'face')) {
       const t = document.createElement('input');
       t.type = 'text'; t.value = ov.text ?? lastTexts[i] ?? '';
       t.oninput = () => { ov.text = t.value; commit(); };

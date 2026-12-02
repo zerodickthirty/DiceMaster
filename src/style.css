@@ -123,3 +123,5 @@ button.link.danger { color: var(--err); }
   background: color-mix(in srgb, var(--accent) 18%, transparent); border: 3px dashed var(--accent); pointer-events: none; }
 .drop-overlay.on { display: grid; }
 .drop-overlay div { background: var(--panel); color: var(--text); padding: 16px 22px; border-radius: 10px; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
+
+.chips button.blank { color: var(--muted); font-style: italic; }

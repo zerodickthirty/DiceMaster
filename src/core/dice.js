@@ -56,12 +56,37 @@ function fibonacciNormals(n) {
   return out;
 }
 
+/**
+ * Crystal D4: a square "pencil" (four long faces) with pyramid tips, at unit
+ * width (distance across the long faces = 2). `length` is overall length as
+ * a multiple of the width; the tips take half a width each.
+ */
+function crystalPlanes(length = 2.6) {
+  const w = 1, zt = length, zb = Math.max(zt - 1, 0.25);
+  const planes = [];
+  for (const [x, y] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) planes.push({ n: [x, y, 0], d: w });
+  for (const sz of [1, -1]) {
+    for (const [x, y] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      // Plane through the tip (0,0,±zt) and the base edge at distance w, z = ±zb.
+      const n = v3.norm([x * (zt - zb), y * (zt - zb), sz * w]);
+      planes.push({ n, d: v3.dot(n, [x * w, y * w, sz * zb]) });
+    }
+  }
+  return planes;
+}
+
 // name: shown in the type menu; short: chips, 3D labels, headings, files.
 export const DICE = {
   d4: {
     name: 'D4', short: 'D4', sides: 4, sizeMeaning: 'edge length',
     defaultSize: 20, upMode: 'vertex',
     verts: () => [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]],
+  },
+  d4crystal: {
+    // Rolls along its length; numbers on the four long faces only.
+    name: 'D4 Crystal', short: 'D4 Crystal', sides: 4, sizeMeaning: 'width across faces',
+    defaultSize: 14, upMode: 'edge', general: true, labelFaces: (f) => Math.abs(f.normal[2]) < 1e-6,
+    planes: (o) => crystalPlanes(o.crystalLength ?? 2.6),
   },
   d6: {
     name: 'D6', short: 'D6', sides: 6, sizeMeaning: 'edge length',
@@ -118,7 +143,7 @@ export const DICE = {
     // 100-faced polyhedron exists; this is the usual printable design).
     name: 'D100', short: 'D100', sides: 100, sizeMeaning: 'distance across faces',
     defaultSize: 45, upMode: 'vertex',
-    planes: () => fibonacciNormals(100),
+    planes: () => fibonacciNormals(100).map((n) => ({ n, d: 1 })),
   },
 };
 
@@ -127,24 +152,25 @@ export const DICE = {
  * plane clipped by every other plane. Vertices are shared between faces, so
  * faces carry indices into one vertex list.
  */
-function facesFromPlanes(normals, d) {
+function facesFromPlanes(planes) {
   const verts = [];
+  const d = Math.max(...planes.map((p) => p.d));
   const tol = 1e-7 * d;
   const index = (p) => {
     for (let i = 0; i < verts.length; i++) if (v3.len(v3.sub(verts[i], p)) < tol * 10) return i;
     verts.push(p);
     return verts.length - 1;
   };
-  const faces = normals.map((nrm) => {
+  const faces = planes.map(({ n: nrm, d: dist }, pi) => {
     const t = Math.abs(nrm[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
     const u = v3.norm(v3.cross(t, nrm));
     const w = v3.cross(nrm, u);
-    const p0 = v3.mul(nrm, d);
-    const B = 4 * d;
+    const p0 = v3.mul(nrm, dist);
+    const B = 8 * d;
     let poly = [[-B, -B], [B, -B], [B, B], [-B, B]];
-    for (const m of normals) {
+    for (const { n: m, d: dm } of planes) {
       if (m === nrm) continue;
-      const a = v3.dot(m, u), b = v3.dot(m, w), c = d - v3.dot(m, p0);
+      const a = v3.dot(m, u), b = v3.dot(m, w), c = dm - v3.dot(m, p0);
       // keep a*x + b*y <= c
       const out = [];
       for (let i = 0; i < poly.length; i++) {
@@ -164,12 +190,20 @@ function facesFromPlanes(normals, d) {
       const id = index(v3.add(p0, v3.add(v3.mul(u, x), v3.mul(w, y))));
       if (ids[ids.length - 1] !== id && ids[0] !== id) ids.push(id);
     }
-    return { normal: nrm, dist: d, ids };
+    return { normal: nrm, dist, ids, plane: pi };
   });
+  // Planes that don't touch the solid (or shrank to nothing) give no face.
+  const kept = faces.filter((f) => f.ids.length >= 3);
   return {
     verts,
-    faces: faces.map((f) => ({ normal: f.normal, dist: f.dist, verts3: f.ids.map((i) => verts[i]) })),
+    faces: kept.map((f) => ({ normal: f.normal, dist: f.dist, plane: f.plane, ids: f.ids, verts3: f.ids.map((i) => verts[i]) })),
   };
+}
+
+/** Vertices with the outward normals of the faces meeting at each. */
+function vertexNormals(verts, faces) {
+  return verts.map((p, i) => ({ center: p, normals: faces.filter((f) => f.ids.includes(i)).map((f) => f.normal) }))
+    .filter((v) => v.normals.length >= 3);
 }
 
 /** Supporting planes of a convex point set → faces with ordered vertices. */
@@ -220,9 +254,12 @@ export function buildDie(type, opts = {}) {
   const def = DICE[type];
   if (!def) throw new Error(`unknown die ${type}`);
   let verts, faces;
+  let planes = null;
   if (def.planes) {
-    // Built straight from tangent planes at the requested size.
-    ({ verts, faces } = facesFromPlanes(def.planes(opts), opts.size / 2));
+    // Built straight from face planes at the requested size (unit planes
+    // have width 2, so distances scale by size / 2).
+    planes = def.planes(opts).map(({ n, d }) => ({ n, d: (d * opts.size) / 2 }));
+    ({ verts, faces } = facesFromPlanes(planes));
   } else {
     verts = def.verts(opts);
     faces = extractFaces(verts);
@@ -238,11 +275,29 @@ export function buildDie(type, opts = {}) {
     verts = verts.map((p) => v3.mul(p, scale));
     faces = extractFaces(verts);
   }
-  const inradius = faces[0].dist;
-  const maxRound = maxRounding(faces, inradius);
+  const inradius = Math.min(...faces.map((f) => f.dist));
+  const maxRound = def.general ? inradius * 0.5 : maxRounding(faces, inradius);
   const requested = Math.max(opts.rounding ?? 0, 0);
   const rounding = Math.min(requested, maxRound * 0.9);
   const k = (inradius - rounding) / inradius;
+
+  // Rounded edges = the solid shrunk by r, wrapped in spheres of radius r.
+  // When every face touches one inscribed sphere (all dice except the
+  // crystal), the shrunk solid is just a scaled copy. Otherwise shrink each
+  // face plane by r and rebuild; flat faces are the shrunk faces moved back
+  // out by r.
+  let roundCenters, insetFlat = null;
+  if (def.general && rounding > 1e-6) {
+    const inset = facesFromPlanes(faces.map((f) => ({ n: f.normal, d: f.dist - rounding })));
+    roundCenters = vertexNormals(inset.verts, inset.faces);
+    insetFlat = faces.map((f, i) => {
+      const g = inset.faces.find((x) => x.plane === i);
+      return g ? g.verts3.map((p) => v3.add(p, v3.mul(f.normal, rounding))) : [];
+    });
+  } else {
+    if (!faces[0].ids) faces.forEach((f) => { f.ids = f.verts3.map((p) => verts.findIndex((q) => v3.len(v3.sub(p, q)) < 1e-6)); });
+    roundCenters = vertexNormals(verts, faces).map((v) => ({ ...v, center: v3.mul(v.center, k) }));
+  }
 
   const out = faces.map((f, idx) => {
     const n = f.normal;
@@ -277,7 +332,9 @@ export function buildDie(type, opts = {}) {
       v: vAxis,
       poly: p2,
       // Flat region left after edge rounding, same frame.
-      flat: p2.map(([x, y]) => [x * k, y * k]),
+      flat: insetFlat
+        ? orderCCW(insetFlat[idx].map((p) => { const r = v3.sub(p, origin); return [v3.dot(r, uAxis), v3.dot(r, vAxis)]; }))
+        : p2.map(([x, y]) => [x * k, y * k]),
       verts3: v3s,
       vertIdx: v3s.map((p) => { const exact = verts.indexOf(p); return exact >= 0 ? exact : verts.findIndex((q) => v3.len(v3.sub(p, q)) < 1e-6); }),
     };
@@ -287,7 +344,13 @@ export function buildDie(type, opts = {}) {
   for (const f of out) {
     f.opposite = out.findIndex((g) => v3.dot(g.normal, f.normal) < -1 + 1e-6);
   }
-  return { def, type, verts, inradius, rounding, roundingMax: maxRound, roundingClamped: requested > rounding + 1e-9, faces: out };
+  return { def, type, verts, inradius, rounding, roundingMax: maxRound, roundingClamped: requested > rounding + 1e-9, faces: out, roundCenters };
+}
+
+function orderCCW(poly) {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) { const p = poly[i], q = poly[(i + 1) % poly.length]; a += p[0] * q[1] - q[0] * p[1]; }
+  return a < 0 ? poly.slice().reverse() : poly;
 }
 
 /** Rounding radius at which the flat faces would vanish (k → 0). */
@@ -299,6 +362,22 @@ function maxRounding(faces, ri) {
 export function defaultLabels(die) {
   const { type, faces } = die;
   const n = faces.length;
+  if (die.def.labelFaces) {
+    // Only some faces carry numbers (crystal D4: the long faces); opposite
+    // numbered faces sum to n+1.
+    const idx = [...faces.keys()].filter((i) => die.def.labelFaces(faces[i]));
+    const m = idx.length;
+    const labels = new Array(n).fill(null);
+    const order = idx.sort((a, b) => Math.atan2(faces[a].normal[1], faces[a].normal[0]) - Math.atan2(faces[b].normal[1], faces[b].normal[0]));
+    let lo = 1, hi = m;
+    for (const i of order) {
+      if (labels[i] !== null) continue;
+      labels[i] = String(lo++);
+      const o = faces[i].opposite;
+      if (o >= 0 && labels[o] === null && idx.includes(o)) labels[o] = String(hi--);
+    }
+    return labels;
+  }
   const values = type === 'd10'
     ? [...Array(10).keys()].map(String)
     : type === 'd00'

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { planLabels, labelOutlines, buildDieMesh, DEFAULT_SETTINGS } from '../src/core/build.js';
 import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/core/layout.js';
-import { DICE } from '../src/core/dice.js';
+import { DICE, buildDie } from '../src/core/dice.js';
 import { draftedSolid } from '../src/core/draft.js';
 import { traceField, ringArea } from '../src/core/trace.js';
 import * as localFonts from '../src/localfonts.js';
@@ -380,6 +380,64 @@ test('D100 mesh is watertight', () => {
   assert.equal(r.stats.status, 'NoError');
   assert.equal(r.stats.genus, 0);
   assert.equal(meshReport(r.positions, r.indices).badEdges, 0);
+});
+
+test('D4 read-the-bottom: each edge shows the number of the face across it', () => {
+  const s = settingsFor('d4', {}, { d4Style: 'edge' });
+  const plan = planLabels(s, font);
+  assert.equal(plan.items.length, 12);
+  const { faces } = plan.die;
+  for (const it of plan.items) {
+    const f = it.face;
+    // Which edge is this label nearest to?
+    const pts = labelOutlines(it, font, s).flat(2);
+    const c = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+    const dist = (p, q) => { const d = [q[0] - p[0], q[1] - p[1]]; const t = Math.max(0, Math.min(1, ((c[0] - p[0]) * d[0] + (c[1] - p[1]) * d[1]) / (d[0] ** 2 + d[1] ** 2))); return Math.hypot(c[0] - p[0] - d[0] * t, c[1] - p[1] - d[1] * t); };
+    let best = 0;
+    for (let k = 1; k < 3; k++) if (dist(f.flat[k], f.flat[(k + 1) % 3]) < dist(f.flat[best], f.flat[(best + 1) % 3])) best = k;
+    const a = f.vertIdx[best], b = f.vertIdx[(best + 1) % 3];
+    const across = faces.findIndex((g) => g !== f && g.vertIdx.includes(a) && g.vertIdx.includes(b));
+    assert.equal(it.inst.text, plan.values[across], `face ${plan.faceNames[it.fi]}`);
+  }
+  // Resting on any face, the three visible faces all show its number.
+  for (let down = 0; down < 4; down++) {
+    const shown = plan.items.filter((it) => it.fi !== down && it.inst.text === plan.values[down]);
+    assert.equal(shown.length, 3);
+  }
+});
+
+test('D4 Crystal: four numbered long faces (opposites sum to 5), rounded mesh watertight', () => {
+  for (const rounding of [0, 0.8, 1.5]) {
+    const s = settingsFor('d4crystal', {}, { rounding, crystalLength: 2.6 });
+    const plan = planLabels(s, font);
+    assert.equal(plan.die.faces.length, 12);
+    const numbered = plan.die.faces.map((_, i) => i).filter((i) => plan.values[i] != null);
+    assert.equal(numbered.length, 4);
+    for (const i of numbered) assert.equal(+plan.values[i] + +plan.values[plan.die.faces[i].opposite], 5);
+    assert.equal(plan.items.length, 4);
+    for (const it of plan.items) {
+      const v = maxViolation(insetPolygon(it.face.flat, it.Li.margin), labelOutlines(it, font, s).flat(2));
+      assert.ok(v < 0.01, `crosses margin by ${v}`);
+    }
+    const r = buildDieMesh(wasm, s, font);
+    assert.equal(r.stats.status, 'NoError');
+    assert.equal(r.stats.genus, 0);
+    assert.equal(meshReport(r.positions, r.indices).badEdges, 0);
+  }
+});
+
+test('general rounding matches the inscribed-sphere method on regular dice', () => {
+  for (const t of ['d6', 'd12']) {
+    const a = buildDie(t, { size: 18, rounding: 1 });
+    // Treat the same die as "general": rebuild through the plane-shrinking path.
+    const def = { ...a.def, general: true, planes: () => a.faces.map((f) => ({ n: f.normal, d: (2 * f.normal.reduce((s2, x, k) => s2 + x * f.origin[k], 0)) / 18 })) };
+    DICE.__tmp = def;
+    const b = buildDie('__tmp', { size: 18, rounding: 1 });
+    delete DICE.__tmp;
+    const area = (p) => p.reduce((s2, q, i) => s2 + q[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * q[1], 0) / 2;
+    const fa = a.faces.map((f) => area(f.flat)).sort(), fb = b.faces.map((f) => area(f.flat)).sort();
+    fa.forEach((x, i) => assert.ok(Math.abs(x - fb[i]) < 1e-6, `${t}: flat ${x} vs ${fb[i]}`));
+  }
 });
 
 test('font files: plain font gives one named face; WOFF2 gets a clear error', () => {

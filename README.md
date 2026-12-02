@@ -1,6 +1,6 @@
 # DiceMaster
 
-A browser app for designing 3D-printable dice (D4, D6, D8, D10, D%, D12, D20, D20 Spindown, D100) with precise
+A browser app for designing 3D-printable dice (D4 in four styles, D6, D8, D10, D%, D12, D20, D20 Spindown, D100) with precise
 control over character placement and guaranteed-clean meshes.
 
 ```bash
@@ -23,7 +23,11 @@ D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 - Size each die by edge length or across-faces distance.
 - Opposite faces sum correctly.
 - The D10 pole height is adjustable.
-- The D4 can be numbered at the corners or with one number per face.
+- D4 variants:
+  - **Numbers at corners** (read the top).
+  - **Numbers at edges** (read the bottom: every visible face shows the roll along its bottom edge).
+  - **One number per face.**
+  - **D4 Crystal:** a long square "pencil" with four numbered faces and pointed ends, with adjustable length.
 
 ![All dice types](docs/images/dice-lineup.png)
 
