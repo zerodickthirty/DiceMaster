@@ -3,11 +3,15 @@
 A browser app for designing 3D-printable dice (D4 in four styles, D6, D8, D10, D%, D12, D20, D20 Spindown, D100) with precise
 control over character placement and guaranteed-clean meshes.
 
+**Use it online (works on phones):** https://zerodickthirty.github.io/DiceMaster/
+On a phone, use your browser's "Add to Home Screen" to open it full screen like an app.
+
 ```bash
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # static site in dist/ (host anywhere, e.g. itch.io HTML upload)
 npm test         # layout + mesh-quality tests
+npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 ```
 
 ![DiceMaster app](docs/images/app.png)
