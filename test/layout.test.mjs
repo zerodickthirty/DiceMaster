@@ -329,6 +329,23 @@ test('setScale caps uniform height so a set can match', () => {
   });
 }
 
+test('faces are named by their default number (d4 corners: the number on top when that face is down)', () => {
+  const d20 = planLabels(settingsFor('d20'), font);
+  assert.deepEqual(d20.faceNames, d20.values.map(String));
+  assert.deepEqual([...d20.faceNames].sort((a, b) => a - b), Array.from({ length: 20 }, (_, i) => String(i + 1)));
+  const d00 = planLabels(settingsFor('d00'), font);
+  assert.ok(d00.faceNames.includes('00') && d00.faceNames.includes('90'));
+  const d4 = planLabels(settingsFor('d4', {}, { d4Style: 'vertex' }), font);
+  assert.deepEqual([...d4.faceNames].sort(), ['1', '2', '3', '4']);
+  d4.die.faces.forEach((f, i) => {
+    const corners = d4.items.filter((it) => it.fi === i).map((it) => it.inst.text);
+    assert.ok(!corners.includes(d4.faceNames[i]), `face ${d4.faceNames[i]} shows ${corners}`);
+  });
+  // Warnings use the same names.
+  const tight = planLabels(settingsFor('d20', { mode: 'center', margin: 4 }), font);
+  assert.ok(tight.warnings.some((w) => /^Face (1?\d|20):/.test(w)), tight.warnings[0]);
+});
+
 test('font files: plain font gives one named face; WOFF2 gets a clear error', () => {
   const { facesFromFile: ff } = localFonts;
   const faces = ff(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));

@@ -85,6 +85,7 @@ const results = new Map();     // dieId -> latest worker result
 let lastResult = null;         // active die's result
 let lastTexts = [];
 let lastContents = [];
+let lastFaceNames = [];
 let lastRoundingMax = null;
 
 /** Short display name, numbered when a set has several of one type. */
@@ -157,6 +158,7 @@ worker.onmessage = (e) => {
     lastResult = r;
     lastTexts = r.texts;
     lastContents = r.contents || [];
+    lastFaceNames = r.faceNames || [];
     lastRoundingMax = r.roundingMax;
     if (fitNext && settings.viewMode !== 'set') { viewer.fit(); fitNext = false; }
     $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('');
@@ -195,7 +197,7 @@ function activateDie(id, faceIdx = null) {
   settings.activeDie = id;
   Object.assign(settings, pick(activeEntry(), DIE_KEYS));
   const r = results.get(id);
-  lastResult = r || null; lastTexts = r?.texts || []; lastContents = r?.contents || []; lastRoundingMax = r?.roundingMax ?? null;
+  lastResult = r || null; lastTexts = r?.texts || []; lastContents = r?.contents || []; lastFaceNames = r?.faceNames || []; lastRoundingMax = r?.roundingMax ?? null;
   viewer.setActive(id);
   if (settings.viewMode !== 'set') fitNext = true;
   selectedFace = faceIdx;
@@ -310,7 +312,7 @@ function newProject() {
 
 function resetViewForProject() {
   results.clear();
-  lastResult = null; lastTexts = []; lastContents = [];
+  lastResult = null; lastTexts = []; lastContents = []; lastFaceNames = [];
   selectedFace = null;
   viewer.setOrder([]);
   viewer.setOrder(settings.dice.map((d) => d.id));
@@ -324,6 +326,28 @@ function resetViewForProject() {
 
 // ------------------------------------------------------------------ dom ----
 const $ = (s, el = document) => el.querySelector(s);
+
+/**
+ * Title Case for headings, labels and option buttons. Short joining words
+ * stay lowercase mid-title; words that already carry capitals or digits
+ * (d20, 3MF, STL) or look like file names are left as they are.
+ */
+const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'or', 'per', 'the', 'to', 'vs', 'with']);
+function titleCase(text) {
+  const words = String(text).split(' ');
+  return words.map((w, i) => {
+    const m = w.match(/^([^A-Za-z]*)([A-Za-z][\w'’-]*)(.*)$/);
+    if (!m) return w;
+    const [, pre, core, post] = m;
+    if (/[A-Z0-9]/.test(core.slice(1)) || /\d/.test(core) || /\.\w/.test(post)) return w;
+    const first = i === 0 || /[:(]$/.test(words[i - 1] || '') || pre.includes('(');
+    const last = i === words.length - 1;
+    if (!first && !last && MINOR.has(core.toLowerCase())) return pre + core.toLowerCase() + post;
+    return pre + core.charAt(0).toUpperCase() + core.slice(1) + post;
+  }).join(' ');
+}
+/** "Face 20": faces are named by the number they show by default. */
+const faceLabel = (i) => `Face ${lastFaceNames[i] ?? i + 1}`;
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function setStatus(kind, text) {
   const el = $('#status');
@@ -345,7 +369,7 @@ viewer.onPick = (dieId, idx) => activateDie(dieId, idx);
 function field(label, input, hint) {
   const wrap = document.createElement('label');
   wrap.className = 'field';
-  wrap.innerHTML = `<span class="lbl">${label}${hint ? ` <i title="${escapeHtml(hint)}">?</i>` : ''}</span>`;
+  wrap.innerHTML = `<span class="lbl">${titleCase(label)}${hint ? ` <i title="${escapeHtml(hint)}">?</i>` : ''}</span>`;
   wrap.appendChild(input);
   return wrap;
 }
@@ -387,7 +411,7 @@ function seg(obj, key, options, { onChange, label, hint }) {
   box.className = 'seg';
   for (const [v, t] of options) {
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = t; b.dataset.v = v;
+    b.type = 'button'; b.textContent = titleCase(t); b.dataset.v = v;
     if (String(obj[key]) === String(v)) b.classList.add('on');
     b.onclick = () => {
       obj[key] = typeof obj[key] === 'boolean' ? v === 'true' : v;
@@ -436,7 +460,7 @@ function section(title, open = true) {
   const key = title.replace(/:.*$/, '');
   d.open = openState.has(key) ? openState.get(key) : open;
   d.addEventListener('toggle', () => openState.set(key, d.open));
-  d.innerHTML = `<summary>${title}</summary>`;
+  d.innerHTML = `<summary>${titleCase(title)}</summary>`;
   const body = document.createElement('div');
   body.className = 'body';
   d.appendChild(body);
@@ -574,7 +598,7 @@ function buildPanel() {
 
   // Faces
   const [dFace, bFace] = section('Faces');
-  bFace.innerHTML = '<p class="muted">Click a face on the die or below to change its text or image, or give it its own justification and size.</p><div id="faceChips" class="chips"></div><div id="faceEditor"></div><button type="button" id="resetFaces" class="link">Reset all face edits</button>';
+  bFace.innerHTML = '<p class="muted">Click a face on the die or below to change its text or image, or give it its own justification and size.</p><div id="faceChips" class="chips"></div><div id="faceEditor"></div><button type="button" id="resetFaces" class="link">Reset All Face Edits</button>';
   $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
 
   // Glyphs
@@ -644,7 +668,7 @@ function renderSet(body) {
   const row = document.createElement('div');
   row.className = 'row';
   const add = document.createElement('select');
-  add.innerHTML = '<option value="">Add a die…</option>' + Object.entries(DICE).map(([k, d]) => `<option value="${k}">${d.name}</option>`).join('');
+  add.innerHTML = '<option value="">Add a Die…</option>' + Object.entries(DICE).map(([k, d]) => `<option value="${k}">${d.name}</option>`).join('');
   add.onchange = () => { if (add.value) addDice([add.value]); };
   const dup = document.createElement('button');
   dup.type = 'button'; dup.className = 'link'; dup.textContent = `Duplicate ${dieName(activeEntry())}`;
@@ -688,7 +712,7 @@ function renderGlyphs(body) {
   body.appendChild(intro);
   const table = document.createElement('div');
   table.className = 'glyph-table';
-  table.innerHTML = '<span>Value</span><span>Show as</span><span>Image</span><span>Marker</span><span>Size</span>';
+  table.innerHTML = '<span>Value</span><span>Show As</span><span>Image</span><span>Marker</span><span>Size</span>';
   const gIds = Object.keys(settings.graphics);
   const commit = (key, patch) => {
     const g = { ...(settings.glyphs[key] || {}), ...patch };
@@ -726,7 +750,7 @@ function renderGlyphs(body) {
   if (Object.keys(settings.glyphs).length) {
     const rs = document.createElement('button');
     rs.type = 'button'; rs.className = 'link';
-    rs.textContent = `Reset all glyphs (${Object.keys(settings.glyphs).length} changed)`;
+    rs.textContent = `Reset All Glyphs (${Object.keys(settings.glyphs).length} changed)`;
     rs.onclick = () => { settings.glyphs = {}; buildPanel(); rebuild(); };
     body.appendChild(rs);
   }
@@ -787,7 +811,7 @@ function savedFontList() {
   if (!saved.length) return box;
   const d = document.createElement('details');
   d.className = 'saved-fonts';
-  d.innerHTML = `<summary class="muted small">${saved.length} font${saved.length > 1 ? 's' : ''} saved in this browser</summary>`;
+  d.innerHTML = `<summary class="muted small">${saved.length} Font${saved.length > 1 ? 's' : ''} Saved in This Browser</summary>`;
   for (const f of saved) {
     const row = document.createElement('div');
     row.className = 'row small';
@@ -876,11 +900,14 @@ function renderFaceChips() {
   const el = $('#faceChips');
   if (!el || !lastTexts.length) return;
   el.innerHTML = '';
-  lastTexts.forEach((t, i) => {
+  // Sorted by each face's default number, so "20" is easy to find.
+  const order = lastTexts.map((_, i) => i).sort((a, b) => (+lastFaceNames[a] - +lastFaceNames[b]) || a - b);
+  order.forEach((i) => {
+    const t = lastTexts[i];
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = lastContents[i]?.graphic ? '🖼' : (settings.type === 'd4' && settings.d4Style === 'vertex' ? `F${i + 1}` : t);
-    b.title = `Face ${i + 1}`;
+    b.textContent = lastContents[i]?.graphic ? '🖼' : (settings.type === 'd4' && settings.d4Style === 'vertex' ? lastFaceNames[i] ?? `${i + 1}` : t);
+    b.title = faceLabel(i);
     if (i === selectedFace) b.classList.add('on');
     if (settings.faceOverrides[i]) b.classList.add('edited');
     b.onclick = () => selectFace(i);
@@ -912,7 +939,7 @@ function renderFaceEditor() {
   };
   const head = document.createElement('div');
   head.className = 'face-head';
-  head.innerHTML = `<strong>Face ${i + 1}</strong>`;
+  head.innerHTML = `<strong>${faceLabel(i)}</strong>`;
   const close = document.createElement('button');
   close.type = 'button'; close.className = 'link'; close.textContent = 'Done';
   close.onclick = () => selectFace(null);
@@ -961,10 +988,10 @@ function renderFaceEditor() {
   const diffCount = layoutKeys.filter((k) => k in ov).length;
   const ph = document.createElement('div');
   ph.className = 'face-head';
-  ph.innerHTML = `<span class="lbl">Placement for this face${diffCount ? ` · <b>${diffCount} custom</b>` : ' · same as global'}</span>`;
+  ph.innerHTML = `<span class="lbl">Placement for This Face${diffCount ? ` · <b>${diffCount} custom</b>` : ' · same as global'}</span>`;
   if (diffCount) {
     const rs = document.createElement('button');
-    rs.type = 'button'; rs.className = 'link'; rs.textContent = 'Use global';
+    rs.type = 'button'; rs.className = 'link'; rs.textContent = 'Use Global';
     rs.onclick = () => { layoutKeys.forEach((k) => delete ov[k]); commit(); renderFaceEditor(); };
     ph.appendChild(rs);
   }
@@ -978,7 +1005,7 @@ function renderFaceEditor() {
     }
     commit();
     const n = layoutKeys.filter((k) => k in ov).length;
-    ph.querySelector('.lbl').innerHTML = `Placement for this face${n ? ` · <b>${n} custom</b>` : ' · same as global'}`;
+    ph.querySelector('.lbl').innerHTML = `Placement for This Face${n ? ` · <b>${n} custom</b>` : ' · same as global'}`;
   }, sub);
   el.appendChild(sub);
 }
@@ -1025,7 +1052,7 @@ function renderImages(body) {
     cv.width = 240; cv.height = 140; cv.className = 'img-preview';
     const head = document.createElement('div');
     head.className = 'face-head';
-    const usedOn = Object.entries(settings.faceOverrides).filter(([, o]) => o.graphic === id).map(([f]) => +f + 1);
+    const usedOn = Object.entries(settings.faceOverrides).filter(([, o]) => o.graphic === id).map(([f]) => lastFaceNames[+f] ?? +f + 1);
     head.innerHTML = `<strong>${escapeHtml(g.name)}</strong><span class="muted small">${g.pointCount} pts${usedOn.length ? ` · face ${usedOn.join(', ')}` : ''}</span>`;
     card.append(head, cv);
     requestAnimationFrame(() => drawPreview(cv, g.contours, g.aspect));
@@ -1065,7 +1092,7 @@ function renderImages(body) {
     row.className = 'row';
     const put = document.createElement('button');
     put.type = 'button'; put.className = 'link';
-    put.textContent = selectedFace != null ? `Use on face ${selectedFace + 1}` : 'Select a face to use it';
+    put.textContent = selectedFace != null ? `Use on ${faceLabel(selectedFace)}` : 'Select a face to use it';
     put.disabled = selectedFace == null;
     put.onclick = () => {
       settings.faceOverrides[selectedFace] = { ...(settings.faceOverrides[selectedFace] || {}), graphic: id };

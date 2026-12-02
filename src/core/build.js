@@ -194,6 +194,13 @@ export function planLabels(settings, font) {
   const vertexStyle = settings.type === 'd4' && settings.d4Style === 'vertex';
   const d4v = vertexStyle ? d4VertexLabels(die) : null;
   const resolved = die.faces.map((_, i) => resolve(texts[i], faceOv(i)));
+  // A face's name is the number it shows by default. On a corner-numbered
+  // d4 that's the number which reads on top when the face is down: the one
+  // corner number not printed on it.
+  const defaults = defaultLabels(die);
+  const faceNames = die.faces.map((f, i) => (vertexStyle
+    ? String([1, 2, 3, 4].find((n) => !f.vertIdx.includes(n - 1)))
+    : String(defaults[i])));
   const allTexts = resolved.map((r) => r.text);
 
   die.faces.forEach((face, fi) => {
@@ -238,7 +245,7 @@ export function planLabels(settings, font) {
         ?? (needsOrientationMark(inst.text, vertexStyle ? [] : allTexts) ? settings.orientationMark : 'none'));
       const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.003 };
       const base = inst.graphic ? buildGraphicLabel(inst.graphic) : buildLabel(font, inst.text, opts);
-      if (!base) { warnings.push(`Face ${fi + 1}: "${inst.text}" has no drawable glyphs in this font`); continue; }
+      if (!base) { warnings.push(`Face ${faceNames[fi]}: "${inst.text}" has no drawable glyphs in this font`); continue; }
       let ang = (Li.rotation * Math.PI) / 180;
       if (Li.mode === 'justify' && Li.orient === 'toward') {
         ang += Math.atan2(inst.direction[1], inst.direction[0]) - Math.PI / 2;
@@ -250,7 +257,7 @@ export function planLabels(settings, font) {
       };
       const analysis = analyzeLabel(flat, label, lopts);
       if (analysis.fit <= 0) {
-        warnings.push(`Face ${fi + 1}: no room for "${inst.text}" (${analysis.reason || 'margin too large'})`);
+        warnings.push(`Face ${faceNames[fi]}: no room for "${inst.text}" (${analysis.reason || 'margin too large'})`);
       }
       const g = Math.max(0.05, +inst.scale || 1);
       items.push({ face, fi, inst, Li, opts, ang, label, lopts, analysis, g });
@@ -298,7 +305,7 @@ export function planLabels(settings, font) {
   const contents = resolved.map((r, i) => (vertexStyle && !faceOv(i).graphic
     ? { text: d4v[i].join(' ') }
     : r.graphic ? { graphic: r.graphic.name } : { text: r.text }));
-  return { die, items, warnings, texts: allTexts, values: texts, contents, uniformBase: ownUniformBase };
+  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase };
 }
 
 /**
@@ -367,7 +374,7 @@ export function buildDieMesh(wasm, settings, font) {
         tol: settings.curveTolerance,
       });
       if (lostArea > 0.05) {
-        draftLoss.push(`${item.inst.text} (face ${item.fi + 1}, ${(lostArea * 100).toFixed(0)}%)`);
+        draftLoss.push(`${item.inst.text} (face ${plan.faceNames[item.fi]}, ${(lostArea * 100).toFixed(0)}%)`);
       }
       if (!solid) continue;
       keep(solid);

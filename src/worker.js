@@ -61,7 +61,7 @@ function build(wasm, settings, font) {
     warnings: plan.warnings,
     faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u })),
     labels: plan.items.map((it) => ({ face: it.fi, text: it.inst.text, scale: it.scale })),
-    texts: plan.texts, values: plan.values, contents: plan.contents,
+    texts: plan.texts, values: plan.values, contents: plan.contents, faceNames: plan.faceNames,
     roundingMax: plan.die.roundingMax, rounding: plan.die.rounding,
     overlays: overlays(plan),
   };
