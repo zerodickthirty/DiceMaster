@@ -6,7 +6,7 @@ import { buildDie, defaultLabels, d4VertexLabels, shrunkSolid, v3 } from './dice
 import { buildLabel, buildGraphicLabel, rotateLabel, needsOrientationMark } from './text.js';
 import { draftedSolid } from './draft.js';
 import {
-  analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub,
+  analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub, insetPolygon,
 } from './layout.js';
 
 export const DEFAULT_LAYOUT = {
@@ -27,7 +27,7 @@ export const DEFAULT_LAYOUT = {
 export const DEFAULT_SETTINGS = {
   type: 'd20',
   size: 20,
-  edges: 'rounded',      // 'rounded' | 'sharp' | 'chamfer'
+  edges: 'sharp',        // 'rounded' | 'sharp' | 'chamfer'
   rounding: 0.8,         // mm edge fillet radius (when rounded)
   chamfer: 0.6,          // mm bevel width on each face (when chamfered)
   engraveStyle: 'standard', // 'standard' | 'vgroove' | 'outline'
@@ -243,12 +243,62 @@ function layoutFor(settings, faceIdx) {
 }
 
 /**
+ * Smallest margin each face needs so engravings can't meet another face's
+ * engravings (or break through its surface) inside a steep edge. A label
+ * x mm inside face A, cut D deep, comes within x·sin α − D·cos α of face B
+ * (α = interior angle between the faces). Keep that at least D + wall when B
+ * is engraved too, or wall when it isn't. Measured from the true edge, so
+ * the flat area's own inset (rounding, chamfer) counts toward it. Only
+ * matters for sharp edges at steep angles: a sharp D4 (70.5°) or D3 (60°).
+ */
+export const ENGRAVE_WALL = 0.2; // mm of material kept between engravings
+function minFaceMargins(die, settings) {
+  const none = die.faces.map(() => 0);
+  if (settings.style === 'emboss') return none;
+  const D = Math.max(0.05, settings.depth) * (settings.balance ? BALANCE_RANGE[1] : 1);
+  const labelled = (f) => !die.def.labelFaces || die.def.labelFaces(f);
+  return die.faces.map((A) => {
+    if (!labelled(A)) return 0;
+    // Each other face's plane as a line in A's 2D frame (g·q < c inside), and
+    // how far inside that line any engraving must stay.
+    const rules = [];
+    for (const B of die.faces) {
+      if (B === A) continue;
+      const g = [v3.dot(B.normal, A.u), v3.dot(B.normal, A.v)];
+      const sinA = Math.hypot(g[0], g[1]);
+      if (sinA < 0.05) continue; // (nearly) parallel: never meet
+      const cosA = -v3.dot(A.normal, B.normal);
+      rules.push({ g, sinA, c: v3.dot(B.normal, B.origin) - v3.dot(B.normal, A.origin),
+        x: ((labelled(B) ? D * (1 + cosA) : D * cosA) + ENGRAVE_WALL) / sinA });
+    }
+    // The area labels may use is the flat face shrunk by the margin; find the
+    // smallest margin whose area keeps clear of every line.
+    const ok = (m) => {
+      const area = m > 0 ? insetPolygon(A.flat, m) : A.flat;
+      if (!area || area.length < 3) return true;
+      return rules.every(({ g, sinA, c, x }) => area.every((q) => (c - g[0] * q[0] - g[1] * q[1]) / sinA >= x - 1e-6));
+    };
+    if (ok(0)) return 0;
+    let lo = 0, hi = 0.5;
+    while (!ok(hi) && hi < 20) { lo = hi; hi *= 2; }
+    for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (ok(mid)) hi = mid; else lo = mid; }
+    return hi;
+  });
+}
+
+/**
  * Build all label placements (pure JS: no WASM needed). Exposed separately so
  * the UI can preview layout boxes instantly.
  */
 export function planLabels(settings, font) {
   const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings), chamfer: effectiveChamfer(settings) });
-  const reach = borderReach(settings);
+  const minMargin = minFaceMargins(die, settings);
+  // Borders are engraved too: on steep sharp edges they move in just as far
+  // as labels must (see minFaceMargins). reachAt = how far in it reaches.
+  const baseReach = borderReach(settings);
+  const baseInset = Math.max(0, settings.borderInset || 0);
+  const borderInsets = die.faces.map((_, fi) => Math.max(baseInset, minMargin[fi]));
+  const reachAt = (fi) => (baseReach > 0 ? baseReach - baseInset + borderInsets[fi] : 0);
   const graphics = settings.graphics || {};
   const glyphs = settings.glyphs || {};
   const faceOv = (fi) => settings.faceOverrides?.[fi] || {};
@@ -363,7 +413,7 @@ export function planLabels(settings, font) {
       }
       const label = rotateLabel(base, ang);
       const lopts = {
-        mode: Li.mode, margin: reach > 0 ? Math.max(Li.margin, reach + Math.max(0, settings.borderClearance ?? 0.3)) : Li.margin, offset: [Li.offsetX, Li.offsetY],
+        mode: Li.mode, margin: Math.max(minMargin[fi], reachAt(fi) > 0 ? Math.max(Li.margin, reachAt(fi) + Math.max(0, settings.borderClearance ?? 0.3)) : Li.margin), offset: [Li.offsetX, Li.offsetY],
         direction: inst.direction, cornerIdx: inst.cornerIdx, cell: inst.cell, centerOn: Li.centerOn,
       };
       const analysis = analyzeLabel(flat, label, lopts);
@@ -422,7 +472,7 @@ export function planLabels(settings, font) {
   const contents = resolved.map((r, i) => (multi && !faceOv(i).graphic
     ? { text: plan_texts_for(i) }
     : r.graphic ? { graphic: r.graphic.name } : { text: r.text }));
-  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase };
+  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase, borderInsets };
 
   function plan_texts_for(i) { return items.filter((it) => it.fi === i).map((it) => it.inst.text).join(' '); }
 }
@@ -510,9 +560,9 @@ export function buildDieMesh(wasm, settings, font) {
     const reach = borderReach(settings);
     if (reach > 0) {
       const w = Math.max(0.1, settings.borderWidth || 0);
-      const inset = Math.max(0, settings.borderInset || 0);
       const rings = settings.border === 'double' ? 2 : 1;
       die.faces.forEach((f, fi) => {
+        const inset = plan.borderInsets?.[fi] ?? Math.max(0, settings.borderInset || 0);
         if (die.def.labelFaces && !die.def.labelFaces(f)) return; // e.g. crystal tips stay plain
         if (!f.flat || f.flat.length < 3) return;
         const flat = keep(new CrossSection([f.flat], 'NonZero'));

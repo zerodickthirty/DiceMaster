@@ -776,7 +776,7 @@ function layoutControls(L, onChange, el) {
       onChange: () => { changed(); redraw(); },
     }),
     num(L, 'margin', { label: 'Edge margin', min: 0, max: 5, step: 0.05, unit: 'mm', onChange: changed,
-      hint: 'Minimum distance between any part of a label and the edge of the flat face (after edge rounding).' }),
+      hint: 'Minimum distance between any part of a label and the edge of the flat face (after edge rounding). On steep sharp edges (a D4 or D3) engraved labels keep at least enough distance that they can\'t meet the engraving on the next face inside the edge, so the margin may be a little larger than set.' }),
   );
   if (L.mode === 'justify') {
     el.append(
@@ -1003,7 +1003,7 @@ function buildPanel() {
       ...(S.border === 'double' ? [num(S, 'borderGap', { label: 'Gap between lines', min: 0.05, max: 3, step: 0.05, unit: 'mm', onChange,
         hint: 'Space between the outer and inner line of a double border.' })] : []),
       num(S, 'borderInset', { label: 'Distance from edge', min: 0, max: 4, step: 0.05, unit: 'mm', onChange,
-        hint: 'From the edge of the flat face (where rounding or bevel ends) to the outside of the border.' }),
+        hint: 'From the edge of the flat face (where rounding or bevel ends) to the outside of the border. With sharp edges, engraved borders move in as far as needed to keep solid material inside each edge.' }),
       num(S, 'borderClearance', { label: 'Space to numbers', min: 0, max: 3, step: 0.05, unit: 'mm', onChange,
         hint: 'Numbers stay at least this far inside the border. Larger values make the numbers smaller.' }),
     ] : []),
@@ -1859,10 +1859,10 @@ function renderBalance() {
 // browser for every project, and inside each project file that uses them.
 const PRESET_LAYOUT_KEYS = ['mode', 'margin', 'sizeMode', 'size', 'fill', 'uniform', 'centerOn'];
 const BUILTIN_PRESETS = [
-  { name: 'Classic', note: 'Rounded edges, crisp engraving', values: { fontKey: 'roboto-condensed' } },
+  { name: 'Classic', note: 'Rounded edges, crisp engraving', values: { fontKey: 'roboto-condensed', edges: 'rounded' } },
   { name: 'Sharp & Clean', note: 'Knife edges, tapered engraving', values: { fontKey: 'oswald', edges: 'sharp', depth: 0.8, draftAngle: 8 }, layout: { margin: 1 } },
   { name: 'Chiselled', note: 'V-grooves, bevelled edges, serif', values: { fontKey: 'cinzel', engraveStyle: 'vgroove', vAngle: 30, depth: 0.8, edges: 'chamfer', chamfer: 0.6 } },
-  { name: 'Raised', note: 'Embossed numbers, soft edges', values: { style: 'emboss', depth: 0.5, draftAngle: 10, rounding: 1.2 } },
+  { name: 'Raised', note: 'Embossed numbers, soft edges', values: { style: 'emboss', depth: 0.5, draftAngle: 10, edges: 'rounded', rounding: 1.2 } },
   { name: 'Framed', note: 'Border on every face, bevelled', values: { fontKey: 'bebas', border: 'line', edges: 'chamfer', chamfer: 0.5 } },
   { name: 'Sci-Fi Outline', note: 'Hollow numbers, double border', values: { fontKey: 'orbitron', engraveStyle: 'outline', outlineWidth: 0.4, border: 'double', edges: 'sharp' } },
 ].map((p) => ({ ...p, builtin: true }));

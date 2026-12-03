@@ -35,6 +35,7 @@ D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 
 - Size each die by edge length or across-faces distance.
 - Opposite faces sum correctly.
+- Engraving never weakens an edge: on steep sharp edges (a D4 or D3), numbers and borders keep far enough in that cuts on neighbouring faces can't meet inside the edge (at least 0.2 mm of material stays between them).
 - The D8 and D10 (and D%, D14, D16) pole heights are adjustable. A taller D8 keeps all eight faces identical, so it stays fair.
 - D4 variants:
   - **Numbers at corners** (read the top).

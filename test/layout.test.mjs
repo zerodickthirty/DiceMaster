@@ -186,6 +186,20 @@ for (const [type, style, draftAngle] of [['d20', 'engrave', 15], ['d6', 'emboss'
   });
 }
 
+test('steep sharp edges: engravings and borders on neighbouring faces never meet inside an edge', () => {
+  for (const type of ['d3', 'd4', 'd4crystal', 'd6', 'd8', 'd7']) {
+    for (const extra of [{ depth: 1.0 }, { border: 'double' }, { depth: 0.8, balance: true, border: 'line' }]) {
+      const r = buildDieMesh(wasm, settingsFor(type, {}, { edges: 'sharp', style: 'engrave', ...extra }), font);
+      assert.equal(r.stats.genus, 0, `${type} ${JSON.stringify(extra)}: genus ${r.stats.genus} (engravings joined through an edge)`);
+    }
+  }
+  // Only steep dice need extra room; a cube keeps the margin you set.
+  const m = (type) => Math.max(...planLabels(settingsFor(type, {}, { edges: 'sharp' }), font).items.map((i) => i.lopts.margin));
+  assert.ok(m('d4') > DEFAULT_SETTINGS.layout.margin + 0.1, `d4 margin ${m('d4')}`);
+  assert.equal(m('d6'), DEFAULT_SETTINGS.layout.margin);
+  assert.equal(m('d20'), DEFAULT_SETTINGS.layout.margin);
+});
+
 test('draft keeps the surface outline (sharp corners) and narrows the floor', () => {
   const sq = new wasm.CrossSection([[[0, 0], [4, 0], [4, 4], [0, 4]]]);
   const ang = 20 * Math.PI / 180;
