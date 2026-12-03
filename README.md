@@ -35,7 +35,7 @@ D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 
 - Size each die by edge length or across-faces distance.
 - Opposite faces sum correctly.
-- The D10 pole height is adjustable.
+- The D8 and D10 (and D%, D14, D16) pole heights are adjustable. A taller D8 keeps all eight faces identical, so it stays fair.
 - D4 variants:
   - **Numbers at corners** (read the top).
   - **Numbers at edges** (read the bottom: every visible face shows the roll along its bottom edge).

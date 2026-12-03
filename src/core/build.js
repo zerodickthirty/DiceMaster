@@ -40,6 +40,7 @@ export const DEFAULT_SETTINGS = {
   borderClearance: 0.3,  // mm kept clear between the border and the numbers
   borderInset: 0.4,      // mm from the face's flat edge to the border
   d10Height: 1.809,
+  d8Height: 1,           // D8 pole height (1 = regular octahedron)
   style: 'engrave',      // 'engrave' | 'emboss'
   depth: 0.6,            // mm
   draftAngle: 0,         // degrees; tapers engraving/emboss walls

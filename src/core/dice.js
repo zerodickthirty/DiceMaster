@@ -155,7 +155,9 @@ export const DICE = {
   d8: {
     name: 'D8', short: 'D8', sides: 8, sizeMeaning: 'distance across faces',
     defaultSize: 16, upMode: 'vertex',
-    verts: () => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]],
+    // Square bipyramid: poles at ±h (1 = the regular octahedron). Every face
+    // stays the same triangle at any height, so it stays fair.
+    verts: (o) => { const h = Math.min(3, Math.max(0.5, o.d8Height ?? 1)); return [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, h], [0, 0, -h]]; },
   },
   d10: {
     name: 'D10', short: 'D10', sides: 10, sizeMeaning: 'distance across faces',

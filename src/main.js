@@ -32,7 +32,7 @@ const BUILTIN_FONTS = [
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
@@ -40,7 +40,7 @@ const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {} });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {} });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
@@ -908,6 +908,11 @@ function buildPanel() {
     bDie.append(num(settings, 'd10Height', { label: 'Pole height', min: 1.1, max: 2.6, step: 0.01, unit: '×', onChange,
       hint: 'Apex height relative to ring radius. 1.809 is the dual of a uniform antiprism.' }));
   }
+  if (settings.type === 'd8') {
+    settings.d8Height ??= 1;
+    bDie.append(num(settings, 'd8Height', { label: 'Pole height', min: 0.7, max: 2.2, step: 0.01, unit: '×', onChange,
+      hint: 'Height of the top and bottom points relative to the corners around the middle. 1 is the standard D8; higher makes a taller, pointier die. All eight faces stay the same shape, so it stays fair. Size is still the distance across faces.' }));
+  }
   if (settings.type === 'd4') {
     bDie.append(select(settings, 'd4Style', [
       ['vertex', 'Numbers at Corners (Read the Top)'],
@@ -1317,7 +1322,7 @@ function renderGlyphs(body) {
   syncActive();
   const rows = new Map(); // key -> { value, label, dice:Set }
   for (const d of settings.dice) {
-    const die = buildDie(d.type, { size: d.size, d10Height: d.d10Height, rounding: 0 });
+    const die = buildDie(d.type, { size: d.size, d10Height: d.d10Height, d8Height: d.d8Height, rounding: 0 });
     for (const v of dieValues(die, d)) {
       const key = glyphKey(d.type, v);
       if (!rows.has(key)) rows.set(key, { value: v, label: d.type === 'd00' ? `${v}%` : v, dice: new Set(), pct: d.type === 'd00' });
