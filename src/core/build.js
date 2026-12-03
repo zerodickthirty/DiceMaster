@@ -35,7 +35,9 @@ export const DEFAULT_SETTINGS = {
   outlineWidth: 0.45,    // mm line width of outline (hollow) characters
   balance: false,        // vary depth per face so every face removes the same volume
   border: 'none',        // 'none' | 'line' | 'double': ring around each face
-  borderWidth: 0.3,      // mm
+  borderWidth: 0.3,      // mm line width (stroke)
+  borderGap: 0.3,        // mm between the two lines of a double border
+  borderClearance: 0.3,  // mm kept clear between the border and the numbers
   borderInset: 0.4,      // mm from the face's flat edge to the border
   d10Height: 1.809,
   style: 'engrave',      // 'engrave' | 'emboss'
@@ -95,8 +97,9 @@ export function borderReach(settings) {
   if (!settings.border || settings.border === 'none') return 0;
   const w = Math.max(0.1, settings.borderWidth || 0);
   const rings = settings.border === 'double' ? 2 : 1;
-  return Math.max(0, settings.borderInset || 0) + w * (2 * rings - 1);
+  return Math.max(0, settings.borderInset || 0) + w * rings + borderGap(settings) * (rings - 1);
 }
+const borderGap = (settings) => Math.max(0.05, settings.borderGap ?? settings.borderWidth ?? 0.3);
 
 /** Mat4 (column-major) taking face-frame coordinates to die coordinates. */
 function faceMatrix(f) {
@@ -359,7 +362,7 @@ export function planLabels(settings, font) {
       }
       const label = rotateLabel(base, ang);
       const lopts = {
-        mode: Li.mode, margin: reach > 0 ? Math.max(Li.margin, reach + 0.3) : Li.margin, offset: [Li.offsetX, Li.offsetY],
+        mode: Li.mode, margin: reach > 0 ? Math.max(Li.margin, reach + Math.max(0, settings.borderClearance ?? 0.3)) : Li.margin, offset: [Li.offsetX, Li.offsetY],
         direction: inst.direction, cornerIdx: inst.cornerIdx, cell: inst.cell, centerOn: Li.centerOn,
       };
       const analysis = analyzeLabel(flat, label, lopts);
@@ -513,9 +516,11 @@ export function buildDieMesh(wasm, settings, font) {
         if (!f.flat || f.flat.length < 3) return;
         const flat = keep(new CrossSection([f.flat], 'NonZero'));
         let ring = null;
+        const gap = borderGap(settings);
         for (let r = 0; r < rings; r++) {
-          const outer = keep(flat.offset(-(inset + 2 * r * w), 'Miter', 4));
-          const inner = keep(flat.offset(-(inset + (2 * r + 1) * w), 'Miter', 4));
+          const from = inset + r * (w + gap);
+          const outer = keep(flat.offset(-from, 'Miter', 4));
+          const inner = keep(flat.offset(-(from + w), 'Miter', 4));
           const band = keep(outer.subtract(inner));
           ring = ring ? keep(ring.add(band)) : band;
         }

@@ -33,7 +33,7 @@ const IMAGES_KEY = 'dicemaster.images.v1';
 const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
-const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderInset', 'balance', 'edges', 'rounding', 'chamfer'];
+const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['fontKey', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
@@ -892,9 +892,14 @@ function buildPanel() {
       label: 'Face border', onChange: () => { buildPanel(); rebuild(); },
       hint: 'A ring that follows the edge of every numbered face, engraved or embossed like the numbers. Labels automatically keep clear of it.' }),
     ...(S.border && S.border !== 'none' ? [
-      num(S, 'borderWidth', { label: 'Border width', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
-      num(S, 'borderInset', { label: 'Border inset', min: 0, max: 4, step: 0.05, unit: 'mm', onChange,
-        hint: 'Distance from the edge of the flat face to the outside of the border.' }),
+      num(S, 'borderWidth', { label: 'Line width (stroke)', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange,
+        hint: 'Thickness of each border line. Engraved or embossed to the same depth as the numbers.' }),
+      ...(S.border === 'double' ? [num(S, 'borderGap', { label: 'Gap between lines', min: 0.05, max: 3, step: 0.05, unit: 'mm', onChange,
+        hint: 'Space between the outer and inner line of a double border.' })] : []),
+      num(S, 'borderInset', { label: 'Distance from edge', min: 0, max: 4, step: 0.05, unit: 'mm', onChange,
+        hint: 'From the edge of the flat face (where rounding or bevel ends) to the outside of the border.' }),
+      num(S, 'borderClearance', { label: 'Space to numbers', min: 0, max: 3, step: 0.05, unit: 'mm', onChange,
+        hint: 'Numbers stay at least this far inside the border. Larger values make the numbers smaller.' }),
     ] : []),
     num(S, 'tracking', { label: 'Letter spacing', min: -0.3, max: 0.6, step: 0.01, unit: 'cap', onChange,
       hint: 'Extra space between characters, as a fraction of character height. Measured between glyph advances, after kerning.' }),
