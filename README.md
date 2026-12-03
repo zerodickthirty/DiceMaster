@@ -185,6 +185,7 @@ volume** cuts faces with more ink (like "20") a little shallower and faces with 
 ### Undo, share links and pictures
 - **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z.
 - **Share:** copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link.
+- **Banana for scale:** tick it under Set › Preview to lay an 18 cm banana under the dice in the Whole Set view (and in pictures of the set).
 - **Picture (PNG):** saves the die, or the whole set, without margins or selection marks. You choose 1200, 2400 or 4000 px; a transparent, preview-coloured or white background; and the preview's shape, cropped to the dice, or square. Square pictures of a set arrange the dice in a grid.
 
 ![Picture export](docs/images/picture-export.png)

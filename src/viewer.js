@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { bananaGeometry, BANANA_LENGTH_MM } from './banana.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
@@ -47,6 +48,8 @@ export class Viewer {
     this.highlight = null;
     this.ring = null;
     this.onPick = null; // (dieId, faceIdx|null)
+    this.showBanana = false;
+    this.banana = null; // built on first use
 
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(container);
@@ -250,7 +253,15 @@ export class Viewer {
         z -= rMax + labelSpace + gap;
       });
       for (const [id, it] of this.items) if (!ids.includes(id)) it.group.visible = false;
+      // Banana for scale: under the bottom row, centred.
+      if (this.showBanana && ids.length) {
+        const b = this.ensureBanana();
+        const box = b.mesh.geometry.boundingBox;
+        b.group.position.set(-(box.min.x + box.max.x) / 2, 0, z - box.max.z);
+        b.label.position.set((box.min.x + box.max.x) / 2, 0, box.min.z - 9);
+      }
     }
+    if (this.banana) this.banana.group.visible = this.mode === 'set' && this.showBanana && ids.length > 0;
     this.updateRing();
     this.updateOverlays();
     this.updateHighlight();
@@ -264,7 +275,7 @@ export class Viewer {
   async snapshot({ width, height, background = null, names = true, fitView = false, grid = false }) {
     const r = this.renderer;
     if (grid && this.mode === 'set') { this.perRowOverride = Math.ceil(Math.sqrt(this.order.length)); this.layout(); fitView = true; }
-    const hidden = [this.ring, this.highlight, ...[...this.items.values()].flatMap((it) => [it.overlayGroup, it.wire, names ? null : it.label])]
+    const hidden = [this.ring, this.highlight, ...[...this.items.values()].flatMap((it) => [it.overlayGroup, it.wire, names ? null : it.label]), names ? null : this.banana?.label]
       .filter((o) => o && o.visible);
     hidden.forEach((o) => { o.visible = false; });
     const prev = { ratio: r.getPixelRatio(), size: r.getSize(new THREE.Vector2()), aspect: this.camera.aspect,
@@ -293,9 +304,33 @@ export class Viewer {
     }
   }
 
+  /** Show or hide the banana for scale (set view only). */
+  setBanana(on) {
+    this.showBanana = !!on;
+    this.layout();
+    if (this.mode === 'set') this.fit();
+  }
+
+  ensureBanana() {
+    if (this.banana) return this.banana;
+    const group = new THREE.Group();
+    const mesh = new THREE.Mesh(bananaGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }));
+    group.add(mesh);
+    const it = { group, mesh };
+    this.setName(it, `Banana for scale (${BANANA_LENGTH_MM / 10} cm)`);
+    it.label.scale.set(24 * 1.6, 4.5 * 1.6, 1);
+    this.scene.add(group);
+    this.banana = it;
+    return it;
+  }
+
   /** Frame everything that's visible. */
   fit() {
     const box = new THREE.Box3();
+    if (this.banana?.group.visible) {
+      box.expandByObject(this.banana.mesh);
+      box.expandByPoint(this.banana.label.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0, -4)));
+    }
     for (const it of this.items.values()) {
       if (!it.group.visible || !it.mesh) continue;
       box.expandByObject(it.mesh);

@@ -34,7 +34,7 @@ const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all pro
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
-const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -88,7 +88,7 @@ const save = () => {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -427,7 +427,7 @@ async function deflate(text, mode) {
 async function shareLink() {
   syncActive();
   const snap = JSON.parse(JSON.stringify(settings));
-  for (const k of ['presets', 'showOverlay', 'showWire', 'showCore', 'editScope', 'autoLookAtFace']) delete snap[k];
+  for (const k of ['presets', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'editScope', 'autoLookAtFace']) delete snap[k];
   // Only the images actually in use.
   const used = new Set();
   const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'graphic' && typeof v === 'string') used.add(v); else scan(v); } };
@@ -466,7 +466,7 @@ async function openSharedLink() {
     if (data?.app !== 'DiceMaster' || !data.settings) throw new Error('not a DiceMaster link');
     const hadWork = !!localStorage.getItem(STORAGE_KEY);
     if (hadWork && !confirm(`Open the shared dice set "${data.settings.projectName || 'Untitled'}"? It replaces the set you have open (Save it first to keep it).`)) return false;
-    const keepView = pick(settings, ['showOverlay', 'showWire', 'autoLookAtFace', 'editScope']);
+    const keepView = pick(settings, ['showOverlay', 'showWire', 'showBanana', 'autoLookAtFace', 'editScope']);
     settings = normalize({ ...data.settings, ...keepView });
     // Fonts this browser doesn't have: fall back to the default.
     let missing = false;
@@ -494,7 +494,7 @@ function history_replace() {
 
 function newProject() {
   if (!confirm('Start a new project? Unsaved changes to the current one will be lost (use Save first to keep them).')) return;
-  const keep = { color: settings.color, ink: settings.ink, showOverlay: settings.showOverlay, showWire: settings.showWire };
+  const keep = { color: settings.color, ink: settings.ink, showOverlay: settings.showOverlay, showWire: settings.showWire, showBanana: settings.showBanana };
   settings = { ...freshSettings(), ...keep };
   loadFont(settings.fontKey).then(resetViewForProject);
 }
@@ -507,6 +507,7 @@ function resetViewForProject() {
   viewer.setOrder([]);
   viewer.setOrder(settings.dice.map((d) => d.id));
   viewer.setActive(settings.activeDie);
+  viewer.setBanana(!!settings.showBanana);
   viewer.setMode(settings.viewMode);
   viewer.setColor(settings.color); viewer.setInk(settings.ink);
   fitNext = true;
@@ -549,6 +550,7 @@ const viewer = new Viewer($('#view'));
 viewer.setColor(settings.color);
 viewer.setInk(settings.ink || '#1f2a44');
 viewer.setWireframe(settings.showWire);
+viewer.setBanana(!!settings.showBanana);
 viewer.setOverlays(settings.showOverlay);
 viewer.setCoreColor(settings.coreColor || '#d9a441');
 viewer.setShowCore(!!(settings.showCore && settings.core?.enabled));
@@ -864,6 +866,8 @@ function buildPanel() {
     field('Die color', color),
     field('Number color (preview only)', ink),
     check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
+    check(settings, 'showBanana', { label: 'Banana for scale (Whole Set view)', onChange: () => { viewer.setBanana(settings.showBanana); save(); },
+      hint: 'Lays an 18 cm banana under the dice in the Whole Set view, so you can see how big they really are. It also appears in pictures of the set.' }),
     check(settings, 'autoLookAtFace', { label: 'Turn to a face when selected', onChange: () => save(),
       hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
     advanced('preview', check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } })),
