@@ -1,3 +1,4 @@
+import { colorWheel } from './colorwheel.js';
 import './style.css';
 import { parse } from 'opentype.js/dist/opentype.mjs';
 import { Viewer } from './viewer.js';
@@ -856,12 +857,8 @@ function buildPanel() {
   const [dPre, bPre] = section('Style presets', false);
   renderPresets(bPre, dieScope);
   const [dV, bV] = section('Preview', false);
-  const color = document.createElement('input');
-  color.type = 'color'; color.value = settings.color;
-  color.oninput = () => { settings.color = color.value; viewer.setColor(color.value); save(); };
-  const ink = document.createElement('input');
-  ink.type = 'color'; ink.value = settings.ink || '#1f2a44';
-  ink.oninput = () => { settings.ink = ink.value; viewer.setInk(ink.value); save(); };
+  const color = colorWheel(settings.color, (c) => { settings.color = c; viewer.setColor(c); save(); }, { label: 'Die color' });
+  const ink = colorWheel(settings.ink || '#1f2a44', (c) => { settings.ink = c; viewer.setInk(c); save(); }, { label: 'Number color' });
   bV.append(
     field('Die color', color),
     field('Number color (preview only)', ink),
@@ -1048,9 +1045,7 @@ function buildPanel() {
     onChange: () => { if (settings.core.enabled) settings.showCore ??= true; buildPanel(); coreChanged(); },
   }));
   if (settings.core.enabled) {
-    const coreColor = document.createElement('input');
-    coreColor.type = 'color'; coreColor.value = settings.coreColor || '#d9a441';
-    coreColor.oninput = () => { settings.coreColor = coreColor.value; viewer.setCoreColor(coreColor.value); save(); };
+    const coreColor = colorWheel(settings.coreColor || '#d9a441', (c) => { settings.coreColor = c; viewer.setCoreColor(c); save(); }, { label: 'Core color' });
     bCore.append(
       num(settings.core, 'offset', { label: 'Offset from number backs', min: 0.2, max: 5, step: 0.05, unit: 'mm', onChange: coreChanged,
         hint: 'Distance from the bottom of the engraved numbers (or from the surface under embossed numbers) to the core. This is the thinnest wall of the numbered die.' }),
