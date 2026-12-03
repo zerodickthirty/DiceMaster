@@ -18,6 +18,15 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 
 ## Features
 
+### Finding your way around
+- **Six tabs:** Set (dice, presets, preview), Shape (die and edges), Numbers (font & text, glyphs, images), Surface (engraving, face border, balance), Layout (placement and faces) and Output (file options, picture, blank cores).
+- **Search settings** finds any setting across all tabs by its name or its help text.
+- **Editing strip:** always visible under the tabs, it shows which die you're on and whether changes go to the Whole Set or Only that die. A dot on a tab means this die has its own values there.
+- **Advanced** folds away settings most people never touch (kerning, the 6/9 marker, rotation and offsets, mesh quality, wireframe).
+- **?** next to a setting or section shows its help: hover on a computer, tap on a phone.
+- **Export ▾** holds every download: this die, the whole set, blank cores and a picture.
+- Clicking a face opens its editor beside the 3D view (a sheet along the bottom on phones). **Done** or Esc closes it.
+
 ### Every common die
 D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 
@@ -75,7 +84,7 @@ inside the numbers. The numbered dice themselves stay solid.
 - The core keeps a set **offset from the backs of the numbers**: the engraving floors, or the surface under embossed numbers.
 - The core's edges follow the die's rounding exactly, with the radius reduced by the inset.
 - **X-ray preview** shows the core inside a see-through die.
-- Cores export separately with their own buttons in the Blank Cores section: this die's core as 3MF, STL or STEP, or all cores as a 3MF plate, a ZIP of STLs, or one STEP. The main export buttons contain only the numbered dice.
+- Cores export separately, from the Blank Cores group in the **Export ▾** menu: this die's core as 3MF, STL or STEP, or all cores as a 3MF plate, a ZIP of STLs, or one STEP. The other exports contain only the numbered dice.
 
 ![Blank core inside a D20](docs/images/blank-core.png)
 
@@ -153,7 +162,7 @@ Apply a complete look (font, engraving, edges and placement) in one click. Six p
 ![Style presets](docs/images/presets.png)
 
 ### Per-die settings
-Switch the editing scope from **Whole Set** to **This Die** to give one die its own font, engraving,
+In the editing strip under the tabs, switch from **Whole Set** to **Only D20** (or whichever die is selected) to give one die its own font, engraving,
 depth, draft, edges or placement. Fields with their own value are marked, and **Reset to Set** clears them.
 
 ![Per-die overrides](docs/images/per-die-overrides.png)

@@ -34,7 +34,7 @@ const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all pro
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
-const UI_KEYS = ['fontKey', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -88,7 +88,7 @@ const save = () => {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -608,7 +608,7 @@ document.addEventListener('keydown', (e) => {
 function field(label, input, hint) {
   const wrap = document.createElement('label');
   wrap.className = 'field';
-  wrap.innerHTML = `<span class="lbl">${titleCase(label)}${hint ? ` <i title="${escapeHtml(hint)}">?</i>` : ''}</span>`;
+  wrap.innerHTML = `<span class="lbl">${titleCase(label)}${hint ? ` <i class="hint" role="button" tabindex="0" aria-label="Help" title="${escapeHtml(hint)}" data-hint="${escapeHtml(hint)}">?</i>` : ''}</span>`;
   wrap.appendChild(input);
   return wrap;
 }
@@ -710,17 +710,57 @@ function compass(obj, key, { onChange, label, hint }) {
   return keyed(field(label, grid, hint), key);
 }
 const openState = new Map();
-function section(title, open = true) {
+function section(title, open = true, intro = '') {
   const d = document.createElement('details');
   const key = title.replace(/:.*$/, '');
   d.open = openState.has(key) ? openState.get(key) : open;
-  d.addEventListener('toggle', () => openState.set(key, d.open));
-  d.innerHTML = `<summary>${titleCase(title)}</summary>`;
+  d.addEventListener('toggle', () => { if (!searchQuery) openState.set(key, d.open); });
+  d.innerHTML = `<summary>${titleCase(title)}${intro ? ` <i class="hint" role="button" tabindex="0" aria-label="About this section" title="${escapeHtml(intro)}" data-hint="${escapeHtml(intro)}">?</i>` : ''}</summary>`;
   const body = document.createElement('div');
   body.className = 'body';
   d.appendChild(body);
   return [d, body];
 }
+
+/** Rarely needed settings, folded away under "Advanced" (remembered per place). */
+function advanced(key, ...els) {
+  const d = document.createElement('details');
+  d.className = 'adv';
+  const k = `adv:${key}`;
+  d.open = !!openState.get(k);
+  d.addEventListener('toggle', () => { if (!searchQuery) openState.set(k, d.open); });
+  d.innerHTML = '<summary>Advanced</summary>';
+  const b = document.createElement('div');
+  b.className = 'adv-body';
+  b.append(...els.filter(Boolean));
+  d.append(b);
+  return d;
+}
+
+// Tapping a "?" shows its help under the label (hovering shows it as a tooltip).
+document.addEventListener('click', (e) => {
+  const i = e.target.closest?.('i.hint');
+  if (!i) return;
+  e.preventDefault(); e.stopPropagation();
+  toggleHint(i);
+}, true);
+document.addEventListener('keydown', (e) => {
+  const i = e.target.closest?.('i.hint');
+  if (i && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleHint(i); }
+});
+function toggleHint(i) {
+  const inSummary = !!i.closest('summary');
+  const host = inSummary ? i.closest('details').querySelector(':scope > .body') : i.closest('.field') || i.parentElement;
+  const existing = host.querySelector(':scope > .hint-pop');
+  document.querySelectorAll('.hint-pop').forEach((x) => x.remove());
+  if (existing) return;
+  if (inSummary) i.closest('details').open = true;
+  const pop = document.createElement('div');
+  pop.className = 'hint-pop';
+  pop.textContent = i.dataset.hint;
+  if (inSummary) host.prepend(pop); else i.closest('.lbl').after(pop);
+}
+
 
 /** Layout controls, reused for global layout and per-face overrides. */
 function layoutControls(L, onChange, el) {
@@ -759,41 +799,80 @@ function layoutControls(L, onChange, el) {
   el.append(
     check(L, 'uniform', { label: 'Same size on all faces', onChange: changed,
       hint: 'Use one character height for the whole die: the largest that fits on every face.' }),
-    num(L, 'rotation', { label: 'Rotation', min: -180, max: 180, step: 1, unit: '°', onChange: changed }),
+    advanced('placement',
+      num(L, 'rotation', { label: 'Rotation', min: -180, max: 180, step: 1, unit: '°', onChange: changed }),
+      L.mode === 'center' && num(L, 'offsetX', { label: 'Offset X', min: -5, max: 5, step: 0.05, unit: 'mm', onChange: changed }),
+      L.mode === 'center' && num(L, 'offsetY', { label: 'Offset Y', min: -5, max: 5, step: 0.05, unit: 'mm', onChange: changed }),
+      seg(L, 'centerOn', [['ink', 'Glyph ink'], ['cap', 'Cap height']], {
+        label: 'Center using', onChange: changed,
+        hint: 'Glyph ink centers the visible shape. Cap height keeps every baseline at the same height.',
+      })),
   );
-  if (L.mode === 'center') {
-    el.append(
-      num(L, 'offsetX', { label: 'Offset X', min: -5, max: 5, step: 0.05, unit: 'mm', onChange: changed }),
-      num(L, 'offsetY', { label: 'Offset Y', min: -5, max: 5, step: 0.05, unit: 'mm', onChange: changed }),
-    );
-  }
-  el.append(seg(L, 'centerOn', [['ink', 'Glyph ink'], ['cap', 'Cap height']], {
-    label: 'Center using', onChange: changed,
-    hint: 'Glyph ink centers the visible shape. Cap height keeps every baseline at the same height.',
-  }));
 }
 
 let panelRefs = null;
+let searchQuery = '';
+const TABS = [['set', 'Set'], ['shape', 'Shape'], ['numbers', 'Numbers'], ['surface', 'Surface'], ['layout', 'Layout'], ['output', 'Output']];
+// Per-die override groups, one per section (each has its own "Reset to Set").
+const FONT_KEYS = ['fontKey', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark'];
+const ENGRAVE_KEYS = ['style', 'depth', 'draftAngle', 'engraveStyle', 'vAngle', 'outlineWidth'];
+const BORDER_KEYS = ['border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance'];
+const BALANCE_KEYS = ['balance'];
+
+function showTab(tab) {
+  settings.panelTab = tab;
+  for (const pane of document.querySelectorAll('#controls .pane')) pane.hidden = !searchQuery && pane.dataset.tab !== tab;
+  for (const b of document.querySelectorAll('#tabs button')) {
+    const on = b.dataset.tab === tab && !searchQuery;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  }
+  try { localStorage.setItem('dicemaster.tab', tab); } catch { /* ignore */ }
+}
+
 function buildPanel() {
   const root = $('#controls');
   root.innerHTML = '';
+  if (!TABS.some(([t]) => t === settings.panelTab)) {
+    let saved = null;
+    try { saved = localStorage.getItem('dicemaster.tab'); } catch { /* ignore */ }
+    settings.panelTab = TABS.some(([t]) => t === saved) ? saved : 'set';
+  }
   // In "This Die" scope, keep the override markers current as values change.
   const onChange = () => { rebuild(); if (settings.editScope === 'die') queueMicrotask(refreshOverrideUI); };
 
-  // Dice set
-  const [dSet, bSet] = section('Dice set');
-  renderSet(bSet);
-
-  // Editing scope: whole set, or just this die (per-die overrides).
   settings.overrides ||= {};
   const ov = settings.overrides;
   const dieScope = settings.editScope === 'die' && settings.dice.length > 1;
   const S = dieScope ? scoped(settings, ov, OVERRIDABLE) : settings;
   const LAY = dieScope ? scoped(settings.layout, ov.layout ||= {}) : settings.layout;
-  const scopeBar = renderScopeBar();
+  renderScopeStrip();
 
-  // Die
+  // ---------------------------------------------------------------- Set --
+  const [dSet, bSet] = section('Dice in this set');
+  renderSet(bSet);
+  const [dPre, bPre] = section('Style presets', false);
+  renderPresets(bPre, dieScope);
+  const [dV, bV] = section('Preview', false);
+  const color = document.createElement('input');
+  color.type = 'color'; color.value = settings.color;
+  color.oninput = () => { settings.color = color.value; viewer.setColor(color.value); save(); };
+  const ink = document.createElement('input');
+  ink.type = 'color'; ink.value = settings.ink || '#1f2a44';
+  ink.oninput = () => { settings.ink = ink.value; viewer.setInk(ink.value); save(); };
+  bV.append(
+    field('Die color', color),
+    field('Number color (preview only)', ink),
+    check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
+    check(settings, 'autoLookAtFace', { label: 'Turn to a face when selected', onChange: () => save(),
+      hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
+    advanced('preview', check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } })),
+  );
+
+
+  // -------------------------------------------------------------- Shape --
   const [dDie, bDie] = section(`Die: ${dieName(activeEntry())}`);
+  const [dEdge, bEdge] = section('Edges');
   bDie.append(
     select(settings, 'type', Object.entries(DICE).map(([k, d]) => [k, d.name]), {
       label: 'Type',
@@ -808,11 +887,11 @@ function buildPanel() {
       },
     }),
     num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm', onChange }),
-    seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded'], ['chamfer', 'Chamfered']], {
-      label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }),
   );
+  bEdge.append(seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded'], ['chamfer', 'Chamfered']], {
+    label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }));
   if (S.edges === 'chamfer') {
-    bDie.append(num(S, 'chamfer', { label: 'Chamfer size', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange,
+    bEdge.append(num(S, 'chamfer', { label: 'Chamfer size', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange,
       hint: 'Width of the 45°-style bevel on each face along every edge. Faces stay flat and in place; margins are measured from where the bevel starts.' }));
   }
   if (S.edges === 'rounded' || !S.edges) {
@@ -822,7 +901,7 @@ function buildPanel() {
     hintEl.className = 'muted small'; hintEl.id = 'roundingHint';
     if (lastRoundingMax) hintEl.textContent = `Up to ${(lastRoundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
     rf.appendChild(hintEl);
-    bDie.append(rf);
+    bEdge.append(rf);
   }
   if (['d10', 'd00', 'd14', 'd16'].includes(settings.type)) {
     bDie.append(num(settings, 'd10Height', { label: 'Pole height', min: 1.1, max: 2.6, step: 0.01, unit: '×', onChange,
@@ -862,8 +941,9 @@ function buildPanel() {
       hint: 'Height of each pointed (un-numbered) end, as a multiple of the width. Taller tips shorten the numbered faces; overall length stays the same.' }));
   }
 
-  // Characters
-  const [dTxt, bTxt] = section('Characters');
+
+  // ------------------------------------------------------------ Numbers --
+  const [dTxt, bTxt] = section('Font & text');
   const tagFor = (f) => (f.source === 'local' ? ' · installed' : f.source === 'saved' || f.source === 'upload' ? ' · saved' : '');
   const fontSel = select(S, 'fontKey', [...BUILTIN_FONTS, ...customFonts].map((f) => [f.key, `${f.name}${tagFor(f)}`]), {
     label: 'Font', onChange: () => loadFont(S.fontKey).then(onChange),
@@ -877,7 +957,24 @@ function buildPanel() {
   upLbl.appendChild(up);
   bTxt.append(
     fontSel, upLbl, facePicker(), savedFontList(), localFontPicker(),
-    seg(S, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange }),
+    num(S, 'tracking', { label: 'Letter spacing', min: -0.3, max: 0.6, step: 0.01, unit: 'cap', onChange,
+      hint: 'Extra space between characters, as a fraction of character height. Measured between glyph advances, after kerning.' }),
+    num(S, 'strokeAdjust', { label: 'Stroke weight', min: -0.3, max: 0.3, step: 0.01, unit: 'mm', onChange,
+      hint: 'Grow (+) or shrink (−) glyph outlines. Helps thin fonts survive printing.' }),
+    advanced('font',
+      check(S, 'kerning', { label: 'Use font kerning', onChange }),
+      select(S, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
+        label: '6 / 9 marker', onChange, hint: 'Added automatically to labels that read as another label upside down.' })),
+  );
+  const [dGly, bGly] = section('Glyphs (whole set)', false, 'One place to set what every value shows across the whole set: text, an image, a 6/9 marker or a size.');
+  renderGlyphs(bGly);
+  const [dImg, bImg] = section('Images', Object.keys(settings.graphics).length > 0);
+  renderImages(bImg);
+
+  // ------------------------------------------------------------ Surface --
+  const [dEng, bEng] = section('Engraving');
+  bEng.append(
+    seg(S, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange: () => { buildPanel(); rebuild(); } }),
     num(S, 'depth', { label: S.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
     select(S, 'engraveStyle', [['standard', 'Solid'], ['vgroove', 'V-Groove (Chiselled)'], ['outline', 'Outline (Hollow)']], {
       label: 'Engraving style', onChange: () => { buildPanel(); rebuild(); },
@@ -888,8 +985,11 @@ function buildPanel() {
       hint: 'Width of the band traced inside each character outline.' })] : []),
     ...(S.engraveStyle === 'vgroove' ? [] : [num(S, 'draftAngle', { label: 'Draft angle', min: 0, max: 45, step: 0.5, unit: '°', onChange,
       hint: 'Tapers the walls of engravings (narrower at the floor) or embossing (narrower at the top). The outline on the face surface stays exactly as laid out. Helps paint-fill, cleaning, and resin/mold release.' })]),
+  );
+  const [dBorder, bBorder] = section('Face border', !!(S.border && S.border !== 'none'));
+  bBorder.append(
     select(S, 'border', [['none', 'None'], ['line', 'Single Line'], ['double', 'Double Line']], {
-      label: 'Face border', onChange: () => { buildPanel(); rebuild(); },
+      label: 'Border', onChange: () => { buildPanel(); rebuild(); },
       hint: 'A ring that follows the edge of every numbered face, engraved or embossed like the numbers. Labels automatically keep clear of it.' }),
     ...(S.border && S.border !== 'none' ? [
       num(S, 'borderWidth', { label: 'Line width (stroke)', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange,
@@ -901,21 +1001,46 @@ function buildPanel() {
       num(S, 'borderClearance', { label: 'Space to numbers', min: 0, max: 3, step: 0.05, unit: 'mm', onChange,
         hint: 'Numbers stay at least this far inside the border. Larger values make the numbers smaller.' }),
     ] : []),
-    num(S, 'tracking', { label: 'Letter spacing', min: -0.3, max: 0.6, step: 0.01, unit: 'cap', onChange,
-      hint: 'Extra space between characters, as a fraction of character height. Measured between glyph advances, after kerning.' }),
-    check(S, 'kerning', { label: 'Use font kerning', onChange }),
-    num(S, 'strokeAdjust', { label: 'Stroke weight', min: -0.3, max: 0.3, step: 0.01, unit: 'mm', onChange,
-      hint: 'Grow (+) or shrink (−) glyph outlines. Helps thin fonts survive printing.' }),
-    select(S, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
-      label: '6 / 9 marker', onChange, hint: 'Added automatically to labels that read as another label upside down.' }),
   );
+  const [dBal, bBal] = section('Balance', false);
+  bBal.append(check(S, 'balance', {
+    label: 'Even out engraving volume', onChange: () => { onChange(); },
+    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the centre of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth.',
+  }));
+  const rep = document.createElement('div');
+  rep.id = 'balanceReport';
+  bBal.append(rep);
 
-  // Blank cores
+  // ------------------------------------------------------------- Layout --
+  const [dLay, bLay] = section('Placement & scaling');
+  layoutControls(LAY, onChange, bLay);
+  const [dFace, bFace] = section('Faces', true, 'Click a face on the die, or a number below, to edit it: its text or image, and its own placement and size. The editor opens beside the 3D view.');
+  bFace.innerHTML = '<div id="faceChips" class="chips"></div><button type="button" id="resetFaces" class="link">Reset All Face Edits</button>';
+  $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
+
+  // ------------------------------------------------------------- Output --
+  const [dFiles, bFiles] = section('Files', true, 'Use the Export button at the bottom for 3MF, STL and STEP files of this die, the whole set, or the blank cores.');
+  bFiles.append(
+    Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Export files with the Export button at the bottom of this panel.' }),
+    advanced('files',
+      num(settings, 'curveTolerance', { label: 'Curve tolerance', min: 0.001, max: 0.05, step: 0.001, unit: 'mm', onChange,
+        hint: 'Max distance between true glyph curves and the mesh. Smaller = smoother, more triangles.' }),
+      num(settings, 'sphereDetail', { label: 'Edge detail', min: 2, max: 16, step: 1, unit: 'seg', onChange,
+        hint: 'Segments across each rounded edge.' })),
+  );
+  const [dPic, bPic] = section('Picture', false, 'Picture (PNG) in the Export menu saves what the preview shows (one die, or the whole set in Whole Set view) without margins or selection marks.');
+  settings.pictureWidth ??= '2400'; settings.pictureBg ??= 'transparent'; settings.pictureShape ??= 'view';
+  const picSave = () => save();
+  bPic.append(
+    select(settings, 'pictureWidth', [['1200', '1200 px wide'], ['2400', '2400 px wide'], ['4000', '4000 px wide']], { label: 'Picture size', onChange: picSave }),
+    select(settings, 'pictureBg', [['transparent', 'Transparent'], ['stage', 'Like the Preview'], ['white', 'White']], { label: 'Picture background', onChange: picSave }),
+    select(settings, 'pictureShape', [['view', 'Same as the Preview'], ['fit', 'Cropped to the Dice'], ['square', 'Square, Cropped to the Dice']], { label: 'Picture shape', onChange: picSave }),
+  );
   const [dCore, bCore] = section('Blank cores', !!settings.core.enabled);
   const coreChanged = () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); rebuild(); };
   bCore.append(check(settings.core, 'enabled', {
     label: 'Make a blank core for every die',
-    hint: 'A blank die of the same shape, shrunk to sit inside the numbers. The numbered dice stay solid; cores are exported separately with the buttons below.',
+    hint: 'A blank die of the same shape, shrunk to sit inside the numbers. The numbered dice stay solid; cores are exported separately from the Export menu.',
     onChange: () => { if (settings.core.enabled) settings.showCore ??= true; buildPanel(); coreChanged(); },
   }));
   if (settings.core.enabled) {
@@ -928,125 +1053,148 @@ function buildPanel() {
       check(settings, 'showCore', { label: 'X-ray preview (see core inside)', onChange: () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); save(); } }),
       field('Core color (preview only)', coreColor),
     );
-    // Cores export on their own; the main export buttons are numbered dice only.
-    const exp = document.createElement('div');
-    exp.className = 'core-exports';
-    const btn = (text, fn, primary) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.textContent = text; if (primary) b.className = 'primary';
-      b.onclick = fn;
-      return b;
-    };
-    const name = dieName(activeEntry());
-    const row1 = document.createElement('div'); row1.className = 'row-btns';
-    row1.append(Object.assign(document.createElement('span'), { className: 'muted small', textContent: `${name} Core:` }),
-      btn('3MF', () => exportCore('3mf'), true), btn('STL', () => exportCore('stl')), btn('STEP', () => exportCore('step')));
-    exp.append(row1);
-    if (settings.dice.length > 1) {
-      const row2 = document.createElement('div'); row2.className = 'row-btns';
-      row2.append(Object.assign(document.createElement('span'), { className: 'muted small', textContent: 'All Cores:' }),
-        btn('3MF Plate', () => exportCores('3mf'), true), btn('STLs (.zip)', () => exportCores('stl')), btn('STEP', () => exportCores('step')));
-      exp.append(row2);
-    }
-    bCore.append(exp);
+    bCore.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Export cores from the Export button at the bottom (Blank Cores).' }));
   }
 
-  // Layout
-  const [dLay, bLay] = section('Placement & scaling');
-  layoutControls(LAY, onChange, bLay);
 
-  // Faces
-  const [dFace, bFace] = section('Faces');
-  bFace.innerHTML = '<p class="muted">Click a face on the die or below to change its text or image, or give it its own justification and size.</p><div id="faceChips" class="chips"></div><div id="faceEditor"></div><button type="button" id="resetFaces" class="link">Reset All Face Edits</button>';
-  $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
+  const groups = {
+    set: [dSet, dPre, dV], shape: [dDie, dEdge], numbers: [dTxt, dGly, dImg],
+    surface: [dEng, dBorder, dBal], layout: [dLay, dFace], output: [dFiles, dPic, dCore],
+  };
+  for (const [tab, title] of TABS) {
+    const pane = document.createElement('div');
+    pane.className = 'pane'; pane.dataset.tab = tab;
+    pane.setAttribute('role', 'tabpanel');
+    pane.innerHTML = `<h3 class="pane-title">${title}</h3>`;
+    pane.append(...groups[tab]);
+    root.append(pane);
+  }
+  const none = document.createElement('p');
+  none.className = 'muted search-none'; none.textContent = 'No settings match.';
+  root.append(none);
 
-  // Glyphs
-  const [dGly, bGly] = section('Glyphs (whole set)', false);
-  renderGlyphs(bGly);
+  const tabs = $('#tabs');
+  tabs.innerHTML = '';
+  for (const [tab, title] of TABS) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.tab = tab; b.textContent = title;
+    b.setAttribute('role', 'tab');
+    b.onclick = () => { if (searchQuery) clearSearch(); showTab(tab); $('.side').scrollTop = 0; };
+    tabs.append(b);
+  }
+  showTab(settings.panelTab);
 
-  // Images
-  const [dImg, bImg] = section('Images', Object.keys(settings.graphics).length > 0);
-  renderImages(bImg);
-
-  // Balance
-  const [dBal, bBal] = section('Balance', false);
-  bBal.append(check(S, 'balance', {
-    label: 'Even out engraving volume', onChange: () => { onChange(); },
-    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the centre of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth.',
-  }));
-  const rep = document.createElement('div');
-  rep.id = 'balanceReport';
-  bBal.append(rep);
-
-  // Quality
-  const [dQ, bQ] = section('Mesh quality', false);
-  bQ.append(
-    num(settings, 'curveTolerance', { label: 'Curve tolerance', min: 0.001, max: 0.05, step: 0.001, unit: 'mm', onChange,
-      hint: 'Max distance between true glyph curves and the mesh. Smaller = smoother, more triangles.' }),
-    num(settings, 'sphereDetail', { label: 'Edge detail', min: 2, max: 16, step: 1, unit: 'seg', onChange,
-      hint: 'Segments across each rounded edge.' }),
-  );
-
-  // View
-  const [dV, bV] = section('View', false);
-  const color = document.createElement('input');
-  color.type = 'color'; color.value = settings.color;
-  color.oninput = () => { settings.color = color.value; viewer.setColor(color.value); save(); };
-  const ink = document.createElement('input');
-  ink.type = 'color'; ink.value = settings.ink || '#1f2a44';
-  ink.oninput = () => { settings.ink = ink.value; viewer.setInk(ink.value); save(); };
-  settings.pictureWidth ??= '2400'; settings.pictureBg ??= 'transparent'; settings.pictureShape ??= 'view';
-  const picSave = () => save();
-  bV.append(
-    select(settings, 'pictureWidth', [['1200', '1200 px wide'], ['2400', '2400 px wide'], ['4000', '4000 px wide']], { label: 'Picture size', onChange: picSave }),
-    select(settings, 'pictureBg', [['transparent', 'Transparent'], ['stage', 'Like the Preview'], ['white', 'White']], { label: 'Picture background', onChange: picSave }),
-    select(settings, 'pictureShape', [['view', 'Same as the Preview'], ['fit', 'Cropped to the Dice'], ['square', 'Square, Cropped to the Dice']], { label: 'Picture shape', onChange: picSave }),
-    field('Die color', color),
-    field('Number color (preview only)', ink),
-    check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
-    check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } }),
-    check(settings, 'autoLookAtFace', { label: 'Turn to a face when selected', onChange: () => save(),
-      hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
-  );
-
-  const [dPre, bPre] = section('Style presets', false);
-  renderPresets(bPre, dieScope);
-
-  root.append(dSet, ...(scopeBar ? [scopeBar] : []), dPre, dDie, dTxt, dCore, dLay, dFace, dGly, dImg, dBal, dQ, dV);
   renderBalance();
-  panelRefs = { dieScope, bDie, bTxt, bLay };
+  panelRefs = {
+    dieScope,
+    groups: [
+      { body: bEdge, keys: EDGE_KEYS }, { body: bTxt, keys: FONT_KEYS }, { body: bEng, keys: ENGRAVE_KEYS },
+      { body: bBorder, keys: BORDER_KEYS }, { body: bBal, keys: BALANCE_KEYS },
+      { body: bLay, keys: Object.keys(DEFAULT_LAYOUT), layout: true },
+    ],
+  };
   refreshOverrideUI();
   $('#projectName').value = settings.projectName || '';
   renderExportButtons();
   renderFaceChips();
   renderFaceEditor();
+  if (searchQuery) applySearch();
+}
+
+// ------------------------------------------------------------- search ----
+/** Show only the settings whose label or help mentions the query, across all tabs. */
+function applySearch() {
+  const q = searchQuery.trim().toLowerCase();
+  const root = $('#controls');
+  root.classList.toggle('searching', !!q);
+  root.classList.remove('no-results');
+  for (const el of root.querySelectorAll('.search-hide')) el.classList.remove('search-hide');
+  showTab(settings.panelTab);
+  if (!q) return;
+  let any = false;
+  const textOf = (el) => `${el.textContent} ${[...el.querySelectorAll('[data-hint]')].map((x) => x.dataset.hint).join(' ')}`.toLowerCase();
+  for (const pane of root.querySelectorAll('.pane')) {
+    let paneHit = false;
+    for (const d of pane.querySelectorAll(':scope > details')) {
+      const title = d.querySelector(':scope > summary').textContent.toLowerCase();
+      const body = d.querySelector(':scope > .body');
+      const titleHit = title.includes(q);
+      let hit = titleHit;
+      for (const child of body.children) {
+        if (child.classList.contains('adv')) {
+          let advHit = false;
+          for (const c of child.querySelector('.adv-body').children) {
+            const ok = titleHit || textOf(c).includes(q);
+            c.classList.toggle('search-hide', !ok);
+            advHit ||= ok;
+          }
+          child.classList.toggle('search-hide', !advHit);
+          if (advHit) child.open = true;
+          hit ||= advHit;
+        } else {
+          const ok = titleHit || textOf(child).includes(q);
+          child.classList.toggle('search-hide', !ok);
+          hit ||= ok;
+        }
+      }
+      d.classList.toggle('search-hide', !hit);
+      if (hit) d.open = true;
+      paneHit ||= hit;
+    }
+    pane.classList.toggle('search-hide', !paneHit);
+    any ||= paneHit;
+  }
+  root.classList.toggle('no-results', !any);
+}
+function clearSearch() {
+  searchQuery = '';
+  $('#settingsSearch').value = '';
+  buildPanel(); // restores each section's own open/closed state
+}
+
+/** Sticky strip: which die you're on, and whether edits go to the set or just this die. */
+function renderScopeStrip() {
+  const el = $('#scopeStrip');
+  el.innerHTML = '';
+  const multi = settings.dice.length > 1;
+  if (!multi && settings.editScope === 'die') settings.editScope = 'set';
+  const row = document.createElement('div');
+  row.className = 'scope-row';
+  const lbl = document.createElement('span');
+  lbl.className = 'lbl'; lbl.textContent = 'Editing';
+  row.append(lbl);
+  if (multi) {
+    const scope = document.createElement('select');
+    scope.className = 'scope-select';
+    scope.setAttribute('aria-label', 'Apply changes to');
+    scope.innerHTML = `<option value="set">Whole Set</option><option value="die">Only ${escapeHtml(dieName(activeEntry()))}</option>`;
+    scope.value = settings.editScope || 'set';
+    scope.title = 'Whole Set: font, engraving, edges and placement changes apply to every die (except settings a die overrides). Only this die: changes apply to the selected die alone.';
+    scope.onchange = () => { settings.editScope = scope.value; buildPanel(); save(); };
+    const dieSel = document.createElement('select');
+    dieSel.className = 'die-select';
+    dieSel.setAttribute('aria-label', 'Die');
+    dieSel.innerHTML = settings.dice.map((d) => `<option value="${d.id}">${escapeHtml(dieName(d))}</option>`).join('');
+    dieSel.value = settings.activeDie;
+    dieSel.onchange = () => activateDie(dieSel.value);
+    const dot = document.createElement('span'); dot.className = 'muted'; dot.textContent = '·';
+    row.append(scope, dot, dieSel);
+  } else {
+    const name = document.createElement('strong');
+    name.textContent = dieName(activeEntry());
+    row.append(name);
+  }
+  el.append(row);
+  el.classList.toggle('die-scope', settings.editScope === 'die' && multi);
+  if (settings.editScope === 'die' && multi) {
+    const p = document.createElement('p');
+    p.className = 'muted small scope-note';
+    el.append(p);
+  }
 }
 
 const EDGE_KEYS = ['edges', 'rounding', 'chamfer'];
-const CHAR_KEYS = OVERRIDABLE.filter((k) => !EDGE_KEYS.includes(k));
 const overrideCount = (o) => Object.keys(o || {}).filter((k) => k !== 'layout').length + Object.keys(o?.layout || {}).length;
-
-/** "Edit Settings For: Whole Set | This Die" (shown when the set has several dice). */
-function renderScopeBar() {
-  if (settings.dice.length < 2) return null;
-  const bar = document.createElement('div');
-  bar.className = 'scope-bar';
-  const n = overrideCount(settings.overrides);
-  bar.append(seg(settings, 'editScope', [['set', 'Whole Set'], ['die', `This Die (${dieName(activeEntry())})`]], {
-    label: 'Edit settings for',
-    hint: 'Whole Set: Characters, Edges and Placement changes apply to every die (except settings a die overrides). This Die: changes apply only to the selected die.',
-    onChange: () => { buildPanel(); save(); },
-  }));
-  if (settings.editScope === 'die') {
-    const p = document.createElement('p');
-    p.className = 'muted small';
-    p.textContent = n
-      ? `${dieName(activeEntry())} has its own value for ${n} setting${n > 1 ? 's' : ''} (marked •). Other dice follow the set.`
-      : `Changes now apply to ${dieName(activeEntry())} only.`;
-    bar.append(p);
-  }
-  return bar;
-}
 
 /** Re-mark overrides in the current panel (idempotent). */
 function refreshOverrideUI() {
@@ -1061,7 +1209,12 @@ function refreshOverrideUI() {
     chip.querySelector('i.own')?.remove();
     if (n) chip.insertAdjacentHTML('beforeend', ' <i class="own" title="Has its own settings">•</i>');
   }
-  const note = document.querySelector('.scope-bar p');
+  // Dot on tabs holding this die's own values.
+  for (const b of document.querySelectorAll('#tabs button')) {
+    const pane = document.querySelector(`#controls .pane[data-tab="${b.dataset.tab}"]`);
+    b.classList.toggle('own', !!pane?.querySelector('.overridden'));
+  }
+  const note = document.querySelector('#scopeStrip .scope-note');
   if (note) {
     note.textContent = n
       ? `${dieName(activeEntry())} has its own value for ${n} setting${n > 1 ? 's' : ''} (marked •). Other dice follow the set.`
@@ -1070,10 +1223,10 @@ function refreshOverrideUI() {
 }
 
 /** Dot overridden fields; add "Reset to Set" links; note dice with their own values. */
-function markOverrides({ dieScope, ov, bDie, bTxt, bLay }) {
-  const sections = [[bDie, EDGE_KEYS, ov, (o) => EDGE_KEYS.forEach((k) => delete o[k])],
-    [bTxt, CHAR_KEYS, ov, (o) => CHAR_KEYS.forEach((k) => delete o[k])],
-    [bLay, Object.keys(DEFAULT_LAYOUT), ov.layout || {}, (o) => { delete o.layout; }]];
+function markOverrides({ dieScope, ov, groups }) {
+  const sections = groups.map(({ body, keys, layout }) => (layout
+    ? [body, keys, ov.layout || {}, (o) => { delete o.layout; }]
+    : [body, keys, ov, (o) => keys.forEach((k) => delete o[k])]));
   for (const [body, keys, src, clear] of sections) {
     if (dieScope) {
       let count = 0;
@@ -1085,6 +1238,7 @@ function markOverrides({ dieScope, ov, bDie, bTxt, bLay }) {
         const reset = document.createElement('button');
         reset.type = 'button'; reset.className = 'link reset-set';
         reset.textContent = `Reset to Set (${count})`;
+        reset.title = 'Make this die follow the set again for the settings in this section';
         reset.onclick = () => { clear(ov); buildPanel(); rebuild(); };
         body.prepend(reset);
       }
@@ -1098,7 +1252,7 @@ function markOverrides({ dieScope, ov, bDie, bTxt, bLay }) {
       if (who.length) {
         const p = document.createElement('p');
         p.className = 'muted small own-note';
-        p.textContent = `${who.join(', ')} ${who.length > 1 ? 'have' : 'has'} its own values for some of these (switch to This Die to see).`;
+        p.textContent = `${who.join(', ')} ${who.length > 1 ? 'have their' : 'has its'} own values for some of these (pick that die and “Only” under Editing to see them).`;
         body.prepend(p);
       }
     }
@@ -1233,9 +1387,10 @@ async function addFontFile(file) {
     const faces = facesFromFile(await file.arrayBuffer());
     if (faces.length === 1) { await useFontFace(faces[0], 'upload'); return; }
     pendingFaces = { name: file.name, faces };
-    openState.set('Characters', true);
+    openState.set('Font & text', true);
+    settings.panelTab = 'numbers';
     buildPanel();
-    setStatus('ok', `${file.name} holds ${faces.length} fonts: choose one under Characters → Font`);
+    setStatus('ok', `${file.name} holds ${faces.length} fonts: choose one under Numbers → Font & Text`);
   } catch (err) {
     setStatus('err', `Could not use ${file.name}: ${err.message}`);
   }
@@ -1357,10 +1512,59 @@ async function useLocalFont(face) {
 function renderExportButtons() {
   const set = settings.dice.length > 1;
   $('#exportSet').hidden = !set;
-  $('#export3mf').textContent = set ? `3MF (${dieName(activeEntry())})` : 'Export 3MF';
-  $('#exportStl').textContent = set ? `STL (${dieName(activeEntry())})` : 'Export STL';
-  $('#exportStep').textContent = set ? `STEP (${dieName(activeEntry())})` : 'STEP';
+  $('#emDieHead').textContent = set ? `This Die (${dieName(activeEntry())})` : 'This Die';
+  const cores = $('#exportCores');
+  cores.hidden = !settings.core?.enabled;
+  cores.innerHTML = '';
+  if (settings.core?.enabled) {
+    cores.innerHTML = '<div class="em-head">Blank Cores</div>';
+    const add = (text, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = text;
+      b.onclick = () => { closeExportMenu(); fn(); };
+      cores.append(b);
+    };
+    add(set ? `Core 3MF (${dieName(activeEntry())})` : 'Core 3MF', () => exportCore('3mf'));
+    add(set ? `Core STL (${dieName(activeEntry())})` : 'Core STL', () => exportCore('stl'));
+    add(set ? `Core STEP (${dieName(activeEntry())})` : 'Core STEP', () => exportCore('step'));
+    if (set) {
+      add('All Cores 3MF Plate', () => exportCores('3mf'));
+      add('All Cores STLs (.zip)', () => exportCores('stl'));
+      add('All Cores STEP', () => exportCores('step'));
+    }
+  }
 }
+
+// ------------------------------------------------------------ export menu --
+function openExportMenu() {
+  renderExportButtons();
+  $('#exportMenu').hidden = false;
+  $('#exportBtn').setAttribute('aria-expanded', 'true');
+  $('#exportMenu button')?.focus();
+}
+function closeExportMenu() {
+  $('#exportMenu').hidden = true;
+  $('#exportBtn').setAttribute('aria-expanded', 'false');
+}
+$('#exportBtn').onclick = (e) => { e.stopPropagation(); if ($('#exportMenu').hidden) openExportMenu(); else closeExportMenu(); };
+// Any choice in the menu closes it (the click handlers below still run).
+$('#exportMenu').addEventListener('click', (e) => { if (e.target.closest('button')) closeExportMenu(); });
+document.addEventListener('click', (e) => { if (!e.target.closest('.export-wrap')) closeExportMenu(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('#exportMenu').hidden) { closeExportMenu(); $('#exportBtn').focus(); }
+  else if (document.querySelector('.hint-pop')) document.querySelectorAll('.hint-pop').forEach((x) => x.remove());
+  else if (selectedFace != null && !e.target.closest('input, textarea, select')) selectFace(null);
+});
+
+// ---------------------------------------------------------- settings search --
+$('#settingsSearch').addEventListener('input', (e) => {
+  const was = !!searchQuery;
+  searchQuery = e.target.value;
+  if (was && !searchQuery) { buildPanel(); return; }
+  applySearch();
+});
+$('#settingsSearch').addEventListener('keydown', (e) => { if (e.key === 'Escape' && searchQuery) { e.stopPropagation(); clearSearch(); } });
 
 function renderFaceChips() {
   const el = $('#faceChips');
@@ -1399,6 +1603,7 @@ function renderFaceEditor() {
   const el = $('#faceEditor');
   if (!el) return;
   el.innerHTML = '';
+  $('#facePop').hidden = selectedFace == null;
   if (selectedFace == null) return;
   const i = selectedFace;
   const ov = settings.faceOverrides[i] ? { ...settings.faceOverrides[i] } : {};
@@ -1526,6 +1731,7 @@ async function importImageFile(file) {
       settings.faceOverrides[selectedFace] = { ...(settings.faceOverrides[selectedFace] || {}), graphic: id };
     }
     openState.set('Images', true);
+    settings.panelTab = 'numbers';
     buildPanel(); rebuild();
   } catch (err) { setStatus('err', `Image import failed: ${err.message}`); }
 }
