@@ -3049,3 +3049,18 @@ savedFonts()
   })
   .then(() => rebuild());
 window.__dicemaster = { history, get settings() { return settings; }, rebuild, selectFace, viewer, activateDie, setViewMode, addDice, saveProject, openProject, get result() { return lastResult; }, results };
+
+// ------------------------------------------------------------- offline ----
+// A service worker keeps every file the app needs, so after one visit it
+// opens and builds dice with no connection (production builds only).
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  const hadController = !!navigator.serviceWorker.controller;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => { /* offline use just isn't available */ });
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // A newer version was installed in the background.
+    if (hadController) setStatus('ok', 'DiceMaster was updated. Reload the page to use the new version (your project is kept).');
+  });
+}
+window.addEventListener('offline', () => setStatus('ok', 'You\'re offline. Everything still works: designs, builds and exports all run in this browser.'));
