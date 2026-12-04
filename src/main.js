@@ -2783,6 +2783,7 @@ function openPictureOn(fi) {
   setPage('draw');
   drawPage.openPictures(fi);
 }
+const textFontCache = { key: null, font: null };
 drawPage = createDrawPage({
   panel: $('#drawPanel'),
   stage: $('#drawStage'),
@@ -2799,6 +2800,15 @@ drawPage = createDrawPage({
   apply: applyDrawing,
   back: () => setPage('design'),
   copyTo: (el, kind) => renderCopyGraphics(el, kind),
+  font: () => {
+    const key = fontKeyOf(activeEntry());
+    if (textFontCache.key !== key) {
+      const buf = fontBuffers.get(key);
+      if (!buf) return null;
+      try { textFontCache.font = parse(buf.slice(0)); textFontCache.key = key; } catch { return null; }
+    }
+    return textFontCache.font;
+  },
   status: setStatus,
   pictures: {
     controls: (el, fi) => renderReliefControls(el, fi),

@@ -22,7 +22,8 @@ export function createDrawPage(ctx) {
   // ctx: { panel, stage, ui: { section, num, check, seg, field },
   //        state() -> { type, name, result, drawing, dice:[{id,name}], activeId, color, ink },
   //        commit(), activateDie(id), apply(applied|null), back() }
-  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all', mode: 'draw', pmode: 'face', angleDrag: 'turn' };
+  const st = { tool: 'pen', width: 0.8, sel: null, stroke: null, view: 'face', where: 'all', mode: 'draw', pmode: 'face', angleDrag: 'turn',
+    shape: 'rect', sides: 5, inner: 0.45, fill: false, text: 'Text', textSize: 3, sym: 'none', folds: 0, snap: false, pressure: true, picked: null, moving: null };
   try { if (localStorage.getItem('dicemaster.drawView') === 'net') st.view = 'net'; } catch {}
   let geo = null; // { faces, frames, drawable, glyphs, names, key }
 
@@ -87,19 +88,33 @@ export function createDrawPage(ctx) {
   function freePieces(f, strokes) {
     const out = [];
     for (const s of strokes) {
+      if (s.fill) {
+        // Filled shapes and text sit on the face they were put on; neighbours see them folded flat.
+        const rings = (s.rings || [s.pts]).map((r) => r.map(([g, x, y]) => {
+          const fr = geo.frames[g];
+          if (!fr) return null;
+          const q = [fr.c[0] + x * fr.R, fr.c[1] + y * fr.R];
+          if (g === f) return q;
+          const H = hingeOf(f, g);
+          return H ? apply2(H, q) : null;
+        })).filter((r) => r.every(Boolean));
+        if (rings.length) out.push({ tool: s.tool, fill: 1, w: s.w * (geo.frames[(s.rings || [s.pts])[0][0]?.[0]]?.R || 1), rings });
+        continue;
+      }
       if (!s.pts.length) continue;
       const w = s.w * (geo.frames[s.pts[0][0]]?.R || 1);
       let run = [], prev = null, on = false;
       // Keep only runs that actually reach f (neighbours' bits just over the edge are trimmed anyway).
       const flush = () => { if (run.length && on) out.push({ tool: s.tool, w, pts: run }); run = []; on = false; };
-      for (const [g, x, y] of s.pts) {
+      for (const [g, x, y, sc] of s.pts) {
         const fr = geo.frames[g];
         if (!fr) { flush(); prev = null; continue; }
         // Moving between two other faces: they fold onto f about different edges, so break the line.
         if (prev != null && g !== prev && g !== f && prev !== f) flush();
         const q = [fr.c[0] + x * fr.R, fr.c[1] + y * fr.R];
-        if (g === f) { run.push(q); on = true; }
-        else { const H = hingeOf(f, g); if (H) run.push(apply2(H, q)); else flush(); }
+        const withS = (v) => (sc != null ? [...v, sc] : v);
+        if (g === f) { run.push(withS(q)); on = true; }
+        else { const H = hingeOf(f, g); if (H) run.push(withS(apply2(H, q))); else flush(); }
         prev = g;
       }
       flush();
@@ -121,18 +136,41 @@ export function createDrawPage(ctx) {
   const compose = (V, F) => ({ a: V.a * F.a + V.c * F.b, b: V.b * F.a + V.d * F.b, c: V.a * F.c + V.c * F.d, d: V.b * F.c + V.d * F.d, e: V.a * F.e + V.c * F.f + V.e, f: V.b * F.e + V.d * F.f + V.f });
   const pathOf = (g, pts, toPx) => { pts.forEach((p, i) => { const [x, y] = toPx(p); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); };
 
+  /**
+   * Paint strokes. A stroke is { tool: 'pen' | 'erase', w, pts } (a polyline;
+   * a point's optional third value scales the width, from pen pressure), or a
+   * filled shape { fill: 1, pts } / { fill: 1, rings } (text: even-odd rings),
+   * outlined with w when w > 0.
+   */
   function strokesInto(g, M, strokes, color) {
     g.save();
     g.setTransform(M.a, M.b, M.c, M.d, M.e, M.f);
     g.lineCap = 'round'; g.lineJoin = 'round';
     for (const s of strokes) {
-      if (!s.pts.length) continue;
+      const rings = s.rings || (s.pts?.length ? [s.pts] : []);
+      if (!rings.length) continue;
       g.globalCompositeOperation = s.tool === 'erase' ? 'destination-out' : 'source-over';
       g.strokeStyle = color; g.fillStyle = color;
       g.lineWidth = s.w;
-      if (s.pts.length === 1) { g.beginPath(); g.arc(s.pts[0][0], s.pts[0][1], s.w / 2, 0, Math.PI * 2); g.fill(); continue; }
+      if (s.fill) {
+        g.beginPath();
+        for (const r of rings) r.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+        g.closePath(); g.fill('evenodd');
+        if (s.w > 0) g.stroke();
+        continue;
+      }
+      const P = rings[0];
+      if (P.length === 1) { g.beginPath(); g.arc(P[0][0], P[0][1], (s.w * (P[0][2] ?? 1)) / 2, 0, Math.PI * 2); g.fill(); continue; }
+      if (P.some((q) => q[2] != null)) {
+        // Pressure: each segment at the mean width of its ends.
+        for (let i = 1; i < P.length; i++) {
+          g.beginPath(); g.moveTo(P[i - 1][0], P[i - 1][1]); g.lineTo(P[i][0], P[i][1]);
+          g.lineWidth = s.w * (((P[i - 1][2] ?? 1) + (P[i][2] ?? 1)) / 2); g.stroke();
+        }
+        continue;
+      }
       g.beginPath();
-      s.pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      P.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
       g.stroke();
     }
     g.restore();
@@ -227,6 +265,7 @@ export function createDrawPage(ctx) {
       g.drawImage(layer, 0, 0);
     }
     g.restore();
+    if (big) markPicked(g, fi, P);
     if (big && inner?.length >= 3) {
       g.save(); g.setLineDash([5, 4]); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1;
       g.beginPath(); pathOf(g, inner, toPx); g.stroke(); g.restore();
@@ -535,6 +574,271 @@ export function createDrawPage(ctx) {
     const c = geo.frames[st.sel].c;
     return apply2(invert(F), [2 * c[0] - q[0], q[1]]);
   };
+  // ---------------------------------------------------------- tools ----
+  const capture = (e) => { try { canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } };
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  const newGroup = () => Date.now() % 1e9;
+  /** A stroke ready to keep: rounded, without working fields. */
+  function cleanStroke(x) {
+    const rp = (q) => (x.free ? [q[0], r4(q[1]), r4(q[2]), ...(q[3] != null ? [q[3]] : [])] : [r4(q[0]), r4(q[1]), ...(q[2] != null ? [q[2]] : [])]);
+    const out = { tool: x.tool, w: r4(x.w) };
+    if (x.free) out.free = 1;
+    if (x.fill) out.fill = 1;
+    if (x.rings) out.rings = x.rings.map((r) => r.map(rp)); else out.pts = x.pts.map(rp);
+    if (x.g != null) out.g = x.g;
+    return out;
+  }
+  // Pen pressure (a stylus only): scales the width, 0.15–2× (half pressure = the set width).
+  const pressureOf = (e) => (st.pressure && e.pointerType === 'pen' && e.pressure > 0 ? Math.round(Math.min(2, Math.max(0.15, e.pressure * 2)) * 100) / 100 : null);
+  const withP = (q, pr) => (pr != null ? [...q, pr] : q);
+  const mmAt = (e, fi) => apply2(invert(view.P(fi)), pxOf(e));
+  const pxPerMm = (fi) => { const P = view.P(fi); return Math.sqrt(Math.abs(P.a * P.d - P.b * P.c)); };
+  const freeOfMm = (fi, q) => { const fr = geo.frames[fi]; return [fi, (q[0] - fr.c[0]) / fr.R, (q[1] - fr.c[1]) / fr.R]; };
+  /** Snap to the face's centre, corners or edge midpoints when within ~10 px. */
+  function snapMm(fi, q) {
+    if (!st.snap || !geo.faces[fi]?.flat) return q;
+    const flat = geo.faces[fi].flat;
+    const cands = [geo.frames[fi].c];
+    flat.forEach((a, i) => { const b = flat[(i + 1) % flat.length]; cands.push(a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); });
+    let best = null, bd = 10 / pxPerMm(fi);
+    for (const k of cands) { const dd = Math.hypot(k[0] - q[0], k[1] - q[1]); if (dd < bd) { bd = dd; best = k; } }
+    return best ? [best[0], best[1]] : q;
+  }
+  /** Extra copies drawn as you draw (shared space, about the face centre). */
+  function symTransforms() {
+    if (st.where === 'here' || st.sym === 'none') return [];
+    const n = Math.max(2, Math.round(st.folds) || 2);
+    const rot = (k) => { const a = (2 * Math.PI * k) / n, c = Math.cos(a), si = Math.sin(a); return (q) => [q[0] * c - q[1] * si, q[0] * si + q[1] * c, ...q.slice(2)]; };
+    const mir = (q) => [...mirrorShared(q), ...q.slice(2)];
+    const out = [];
+    if (st.sym === 'mirror') out.push(mir);
+    if (st.sym === 'rot' || st.sym === 'both') for (let k = 1; k < n; k++) out.push(rot(k));
+    if (st.sym === 'both') for (let k = 0; k < n; k++) { const R = rot(k); out.push((q) => R(mir(q))); }
+    return out;
+  }
+  /** Sides of the selected face (for rotational symmetry and templates). */
+  const faceSides = (fi = st.sel) => { const n = geo?.faces[fi]?.flat?.length || 6; return n > 12 ? 6 : n; };
+  /** Shape outline in face mm, dragged from a to b. Shift: squares, circles and 15° steps. */
+  function shapePts(kind, a, b, shift) {
+    const step = Math.PI / 12;
+    if (kind === 'line') {
+      if (shift) { const L = Math.hypot(b[0] - a[0], b[1] - a[1]), an = Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / step) * step; b = [a[0] + L * Math.cos(an), a[1] + L * Math.sin(an)]; }
+      return [a, b];
+    }
+    if (kind === 'rect' || kind === 'ellipse') {
+      let w = b[0] - a[0], h = b[1] - a[1];
+      if (shift) { const m = Math.max(Math.abs(w), Math.abs(h)); w = Math.sign(w || 1) * m; h = Math.sign(h || 1) * m; }
+      if (kind === 'rect') return [a, [a[0] + w, a[1]], [a[0] + w, a[1] + h], [a[0], a[1] + h], a];
+      const c = [a[0] + w / 2, a[1] + h / 2];
+      return Array.from({ length: 65 }, (_, i) => { const t = (i / 64) * 2 * Math.PI; return [c[0] + (Math.abs(w) / 2) * Math.cos(t), c[1] + (Math.abs(h) / 2) * Math.sin(t)]; });
+    }
+    // Polygon / star: centred where you pressed, a corner where you let go.
+    const n = Math.max(3, Math.round(st.sides) || 5), R = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let a0 = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    if (shift) a0 = Math.round(a0 / step) * step;
+    const m = kind === 'star' ? 2 * n : n, pts = [];
+    for (let i = 0; i <= m; i++) { const r = kind === 'star' && i % 2 ? R * st.inner : R, t = a0 + ((i % m) * 2 * Math.PI) / m; pts.push([a[0] + r * Math.cos(t), a[1] + r * Math.sin(t)]); }
+    return pts;
+  }
+  /** Text outlines (face mm, centred on 0,0, y up), cap height size mm. */
+  function textRings(text, size) {
+    const font = ctx.font?.();
+    if (!font || !text.trim()) return [];
+    const cap = (font.tables.os2?.sCapHeight || font.unitsPerEm * 0.7) / font.unitsPerEm;
+    // Glyph by glyph (some fonts' substitution tables trip up opentype.js's own layout).
+    const fs = size / cap, scale = fs / font.unitsPerEm;
+    const commands = [];
+    let pen = 0, prev = null;
+    for (const ch of text) {
+      const gl = font.charToGlyph(ch);
+      if (prev) pen += (font.getKerningValue(prev, gl) || 0) * scale;
+      commands.push(...gl.getPath(pen, 0, fs).commands);
+      pen += (gl.advanceWidth || 0) * scale;
+      prev = gl;
+    }
+    const path = { commands };
+    const rings = []; let cur = null, x = 0, y = 0;
+    const push = (px, py) => { cur.push([px, -py]); x = px; y = py; };
+    for (const c of path.commands) {
+      if (c.type === 'M') { cur = []; rings.push(cur); push(c.x, c.y); }
+      else if (c.type === 'L') push(c.x, c.y);
+      else if (c.type === 'Q') { const x0 = x, y0 = y; for (let i = 1; i <= 6; i++) { const t = i / 6, u = 1 - t; push(u * u * x0 + 2 * u * t * c.x1 + t * t * c.x, u * u * y0 + 2 * u * t * c.y1 + t * t * c.y); } }
+      else if (c.type === 'C') { const x0 = x, y0 = y; for (let i = 1; i <= 8; i++) { const t = i / 8, u = 1 - t; push(u * u * u * x0 + 3 * u * u * t * c.x1 + 3 * u * t * t * c.x2 + t * t * t * c.x, u * u * u * y0 + 3 * u * u * t * c.y1 + 3 * u * t * t * c.y2 + t * t * t * c.y); } }
+    }
+    const all = rings.flat();
+    if (!all.length) return [];
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [px, py] of all) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    return rings.filter((r) => r.length > 2).map((r) => r.map(([px, py]) => [px - cx, py - cy]));
+  }
+  function placeText(e, hit) {
+    let rings = [];
+    try { rings = textRings(st.text || '', st.textSize); } catch { /* unreadable font */ }
+    if (!rings.length) { ctx.status?.('err', ctx.font?.() ? 'Type some text in the panel first.' : 'The font is still loading; try again in a moment.'); return; }
+    const at = snapMm(hit, mmAt(e, hit));
+    // Upright as seen on this face.
+    const mm = rings.map((r) => r.map(([x, y]) => [at[0] + x, at[1] + y]));
+    const d = ensureDraft();
+    const tool = 'pen';
+    if (st.where === 'here') d.strokes.push(cleanStroke({ tool, free: 1, fill: 1, w: 0, rings: mm.map((r) => r.map((q) => freeOfMm(hit, q))) }));
+    else {
+      const sh = mm.map((r) => r.map((q) => apply2(invert(fwd(hit)), q)));
+      const tfs = symTransforms();
+      const g = tfs.length ? newGroup() : null;
+      d.strokes.push(cleanStroke({ tool, fill: 1, w: 0, rings: sh, ...(g != null ? { g } : {}) }));
+      for (const tf of tfs) d.strokes.push(cleanStroke({ tool, fill: 1, w: 0, rings: sh.map((r) => r.map(tf)), g }));
+    }
+    ctx.commit(); renderAll();
+  }
+
+  // Select / move: works on whole strokes (shapes and text included).
+  /** Stroke idx in face fi's mm frame, as pieces (lists of rings). */
+  function strokeOnFace(x, fi) {
+    if (isFree(x)) return freePieces(fi, [x]).map((pc) => ({ fill: pc.fill, w: pc.w, rings: pc.rings || [pc.pts] }));
+    const F = fwd(fi);
+    return [{ fill: x.fill, w: x.w * geo.frames[fi].R, rings: (x.rings || [x.pts]).map((r) => r.map((q) => apply2(F, q))) }];
+  }
+  const segDist = (q, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; const t = L ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L)) : 0; return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy); };
+  function pickAt(fi, q) {
+    const d = draft();
+    if (!d) return null;
+    const tol = 6 / pxPerMm(fi);
+    for (let i = d.strokes.length - 1; i >= 0; i--) {
+      const x = d.strokes[i];
+      if (x.tool === 'erase') continue;
+      for (const pc of strokeOnFace(x, fi)) {
+        if (pc.fill && pc.rings.some((r) => r.length > 2 && inside(r, q))) return i;
+        for (const r of pc.rings) {
+          if (r.length === 1 && Math.hypot(r[0][0] - q[0], r[0][1] - q[1]) <= pc.w / 2 + tol) return i;
+          for (let k = 1; k < r.length; k++) if (segDist(q, r[k - 1], r[k]) <= pc.w / 2 + tol) return i;
+        }
+      }
+    }
+    return null;
+  }
+  function selectDown(e, hit) {
+    const q = mmAt(e, hit);
+    const i = pickAt(hit, q);
+    st.picked = i;
+    if (i != null) {
+      capture(e);
+      st.moving = { id: e.pointerId, fi: hit, start: q, orig: structuredClone(draft().strokes[i]) };
+    }
+    renderPanel(); drawBig();
+  }
+  /** Map every point of stroke x: shared points by fs, free [f,x,y] points by ff. */
+  function mapStroke(x, fs, ff) {
+    const m = (q) => (x.free ? [q[0], ...ff(q.slice(1, 3), q[0]), ...q.slice(3)] : [...fs(q.slice(0, 2)), ...q.slice(2)]);
+    return x.rings ? { ...x, rings: x.rings.map((r) => r.map(m)) } : { ...x, pts: x.pts.map(m) };
+  }
+  function selectMove(e) {
+    const M = st.moving, d = draft();
+    const q = mmAt(e, M.fi), dmm = [q[0] - M.start[0], q[1] - M.start[1]];
+    const Fi = invert(fwd(M.fi));
+    const ds = [Fi.a * dmm[0] + Fi.c * dmm[1], Fi.b * dmm[0] + Fi.d * dmm[1]]; // linear part only
+    const R = geo.frames[M.fi].R;
+    d.strokes[st.picked] = mapStroke(M.orig, ([x, y]) => [r4(x + ds[0]), r4(y + ds[1])], ([x, y]) => [r4(x + dmm[0] / R), r4(y + dmm[1] / R)]);
+    drawBig();
+  }
+  /** Turn (degrees) and/or scale the picked stroke about its own centre. */
+  function transformPicked(deg, k) {
+    const d = draft(), x = d?.strokes[st.picked];
+    if (!x) return;
+    const all = (x.rings || [x.pts]).flat().map((q) => (x.free ? q.slice(1, 3) : q.slice(0, 2)));
+    const c = all.reduce((a, q) => [a[0] + q[0] / all.length, a[1] + q[1] / all.length], [0, 0]);
+    const a = (deg * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+    const f = ([px, py]) => { const dx = (px - c[0]) * k, dy = (py - c[1]) * k; return [r4(c[0] + dx * co - dy * si), r4(c[1] + dx * si + dy * co)]; };
+    d.strokes[st.picked] = { ...mapStroke(x, f, f), w: r4(x.w * k) };
+    ctx.commit(); renderAll();
+  }
+  function deletePicked() {
+    const d = draft();
+    if (st.picked == null || !d?.strokes[st.picked]) return;
+    d.strokes.splice(st.picked, 1); st.picked = null; ctx.commit(); renderAll();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!active || st.mode !== 'draw' || st.tool !== 'select' || st.picked == null) return;
+    const el = document.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deletePicked(); }
+    if (e.key === 'Escape') { st.picked = null; renderPanel(); drawBig(); }
+  });
+  /** Outline the picked stroke on face fi. */
+  function markPicked(g, fi, P) {
+    if (st.mode !== 'draw' || st.tool !== 'select' || st.picked == null) return;
+    const x = draft()?.strokes[st.picked];
+    if (!x) return;
+    const pcs = strokeOnFace(x, fi);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, pad = 0;
+    for (const pc of pcs) { pad = Math.max(pad, pc.w / 2); for (const r of pc.rings) for (const [px, py] of r) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); } }
+    if (!isFinite(x0)) return;
+    const a = apply2(P, [x0 - pad, y0 - pad]), b = apply2(P, [x1 + pad, y1 + pad]);
+    g.save(); g.setLineDash([4, 3]); g.strokeStyle = getComputedStyle(document.body).getPropertyValue('--accent') || '#2a6df4'; g.lineWidth = 1.5;
+    g.strokeRect(Math.min(a[0], b[0]) - 3, Math.min(a[1], b[1]) - 3, Math.abs(b[0] - a[0]) + 6, Math.abs(b[1] - a[1]) + 6); g.restore();
+  }
+
+  // Starter drawings, in the shared space (face radii), fitted to this face's shape.
+  const TEMPLATES = [
+    ['ring', 'Ring'], ['double', 'Double ring'], ['outline', 'Face outline'], ['corners', 'Corner dots'],
+    ['stars', 'Corner stars'], ['rays', 'Sunburst'], ['vine', 'Vine'], ['runes', 'Rune ring'],
+  ];
+  function templateStrokes(id) {
+    const fi = st.sel, R = geo.frames[fi].R, w = st.width / R;
+    const Fi = invert(fwd(fi));
+    const verts = geo.faces[fi].flat.length <= 12 ? geo.faces[fi].flat.map((q) => apply2(Fi, q)) : Array.from({ length: 6 }, (_, i) => [Math.cos(i * Math.PI / 3) * 1.15, Math.sin(i * Math.PI / 3) * 1.15]);
+    const n = verts.length;
+    const circle = (r, k = 72) => Array.from({ length: k + 1 }, (_, i) => [r * Math.cos((i / k) * 2 * Math.PI), r * Math.sin((i / k) * 2 * Math.PI)]);
+    const scaleV = (q, k) => [q[0] * k, q[1] * k];
+    const star = (c, r, a0) => Array.from({ length: 11 }, (_, i) => { const rr = i % 2 ? r * 0.42 : r, t = a0 + (i % 10) * Math.PI / 5; return [c[0] + rr * Math.cos(t), c[1] + rr * Math.sin(t)]; });
+    const ang = (q) => Math.atan2(q[1], q[0]);
+    const out = [];
+    if (id === 'ring') out.push({ w, pts: circle(0.9) });
+    if (id === 'double') out.push({ w, pts: circle(0.92) }, { w: w * 0.6, pts: circle(0.8) });
+    if (id === 'outline') { const vr = Math.min(...verts.map((q) => Math.hypot(...q))); out.push({ w, pts: [...verts, verts[0]].map((q) => scaleV(q, (vr - 0.14) / vr)) }); }
+    if (id === 'corners') for (const v of verts) out.push({ w: w * 2.4, pts: [scaleV(v, 0.72)] });
+    if (id === 'stars') for (const v of verts) out.push({ w: 0, fill: 1, pts: star(scaleV(v, 0.7), 0.13, ang(v)) });
+    if (id === 'rays') { const m = n * 2; for (let i = 0; i < m; i++) { const t = ang(verts[0]) + (i * Math.PI * 2) / m, r0 = i % 2 ? 0.7 : 0.62; out.push({ w: w * 0.8, pts: [[r0 * Math.cos(t), r0 * Math.sin(t)], [0.88 * Math.cos(t), 0.88 * Math.sin(t)]] }); } }
+    if (id === 'vine') {
+      const waves = Math.max(5, n * 2), k = 240;
+      out.push({ w: w * 0.8, pts: Array.from({ length: k + 1 }, (_, i) => { const t = (i / k) * 2 * Math.PI, r = 0.84 + 0.045 * Math.sin(waves * t); return [r * Math.cos(t), r * Math.sin(t)]; }) });
+      for (let i = 0; i < waves * 2; i++) {
+        const t = ((i + 0.5) / (waves * 2)) * 2 * Math.PI, side = i % 2 ? 1 : -1;
+        const base = [0.84 * Math.cos(t), 0.84 * Math.sin(t)], tip = [(0.84 + side * 0.13) * Math.cos(t + 0.09), (0.84 + side * 0.13) * Math.sin(t + 0.09)];
+        const mid = [(base[0] + tip[0]) / 2, (base[1] + tip[1]) / 2], nx = -(tip[1] - base[1]) * 0.35, ny = (tip[0] - base[0]) * 0.35;
+        const leaf = [];
+        for (let j = 0; j <= 10; j++) { const u = j / 10, b = Math.sin(u * Math.PI); leaf.push([base[0] + (tip[0] - base[0]) * u + nx * b, base[1] + (tip[1] - base[1]) * u + ny * b]); }
+        for (let j = 9; j > 0; j--) { const u = j / 10, b = Math.sin(u * Math.PI); leaf.push([base[0] + (tip[0] - base[0]) * u - nx * b, base[1] + (tip[1] - base[1]) * u - ny * b]); }
+        out.push({ w: 0, fill: 1, pts: leaf });
+      }
+    }
+    if (id === 'runes') {
+      // Simple angular marks (unit height), set around a ring.
+      const glyphs = [
+        [[[0, -0.5], [0, 0.5]], [[0, 0.5], [0.35, 0.2]], [[0, 0.1], [0.35, -0.2]]],
+        [[[0, -0.5], [0, 0.5]], [[0, 0.5], [0.35, 0.25], [0, 0]]],
+        [[[-0.2, -0.5], [0.2, 0.5]], [[0.2, -0.5], [-0.2, 0.5]]],
+        [[[0, -0.5], [0, 0.5]], [[-0.3, 0.2], [0, 0.5], [0.3, 0.2]]],
+        [[[-0.25, -0.5], [-0.25, 0.5], [0.25, -0.5], [0.25, 0.5]]],
+        [[[0, -0.5], [0.3, 0], [0, 0.5], [-0.3, 0], [0, -0.5]]],
+        [[[-0.2, 0.5], [0.2, 0], [-0.2, -0.5]]],
+        [[[0, -0.5], [0, 0.5]], [[-0.3, -0.1], [0.3, 0.1]]],
+      ];
+      const m = Math.max(8, n * 2), h = 0.16, r = 0.8;
+      for (let i = 0; i < m; i++) {
+        const t = ang(verts[0]) + ((i + 0.5) * 2 * Math.PI) / m, up = [Math.cos(t), Math.sin(t)], rt = [Math.sin(t), -Math.cos(t)];
+        for (const line of glyphs[i % glyphs.length]) out.push({ w: w * 0.7, pts: line.map(([u, v]) => [r * up[0] + (u * rt[0] + v * up[0]) * h, r * up[1] + (u * rt[1] + v * up[1]) * h]) });
+      }
+    }
+    return out.map((x) => ({ tool: 'pen', ...x }));
+  }
+  function addTemplate(id) {
+    if (!geo || st.sel == null) return;
+    const d = ensureDraft(), g = newGroup();
+    for (const x of templateStrokes(id)) d.strokes.push(cleanStroke({ ...x, g }));
+    ctx.commit(); renderAll();
+  }
+
   canvas.addEventListener('pointerdown', (e) => {
     if (!view || e.button > 0) return;
     // In the unfolded view, draw on whichever face the pointer is on (it becomes the selected face).
@@ -551,28 +855,40 @@ export function createDrawPage(ctx) {
       const S0 = ctx.state();
       const r = reliefOf(S0.faceOverrides?.[hit], S0.pictures);
       if (!r) return;
-      canvas.setPointerCapture(e.pointerId);
+      capture(e);
       st.drag = { id: e.pointerId, fi: hit, start: apply2(invert(view.P(hit)), pxOf(e)), ox: r.ox || 0, oy: r.oy || 0 };
       return;
     }
-    if (hit !== st.sel) { st.sel = hit; renderPanel(); renderStrip(); }
+    if (hit !== st.sel) { st.sel = hit; if (st.tool !== 'select') st.picked = null; renderPanel(); renderStrip(); }
+    if (st.tool === 'select') { selectDown(e, hit); return; }
     if (ft(st.sel).off && st.where !== 'here') { drawBig(); return; }
     ensureDraft();
-    canvas.setPointerCapture(e.pointerId);
+    if (st.tool === 'text') { placeText(e, hit); return; }
+    capture(e);
+    const pr = pressureOf(e);
+    const tool = st.tool === 'erase' ? 'erase' : 'pen';
+    const kind = st.tool === 'shape' ? st.shape : st.tool === 'line' ? 'line' : 'pen';
+    const startMm = snapMm(hit, mmAt(e, hit));
     if (st.where === 'here') {
       const px = pxOf(e);
-      const tool = st.tool === 'erase' ? 'erase' : 'pen';
-      st.stroke = { id: e.pointerId, free: true, line: st.tool === 'line', startPx: px, lastPx: px,
-        list: [{ tool, free: 1, w: st.width / geo.frames[hit].R, pts: [freePt(hit, px)] }] };
+      if (kind === 'line') {
+        st.stroke = { id: e.pointerId, free: true, line: true, startPx: apply2(view.P(hit), startMm), lastPx: px, list: [{ tool, free: 1, w: st.width / geo.frames[hit].R, pts: [freeOfMm(hit, startMm)] }] };
+      } else if (kind !== 'pen') {
+        st.stroke = { id: e.pointerId, free: true, shape: kind, fi: hit, startMm, list: [{ tool, free: 1, w: st.fill ? 0 : st.width / geo.frames[hit].R, pts: [], ...(st.fill ? { fill: 1 } : {}) }] };
+      } else {
+        st.stroke = { id: e.pointerId, free: true, startPx: px, lastPx: px,
+          list: [{ tool, free: 1, w: st.width / geo.frames[hit].R, pts: [withP(freeOfMm(hit, startMm), pr)] }] };
+      }
       drawBig();
       return;
     }
-    const p = toShared(e);
+    const p = withP(apply2(invert(fwd(st.sel)), startMm), pr);
     const w = st.width / geo.frames[st.sel].R;
-    const main = { tool: st.tool === 'erase' ? 'erase' : 'pen', w, pts: [p] };
-    const list = [main];
-    if (st.symmetric) list.push({ ...main, pts: [mirrorShared(p)], mirrorOf: true });
-    st.stroke = { id: e.pointerId, start: p, list, line: st.tool === 'line' };
+    const tfs = symTransforms();
+    const fillIt = kind !== 'pen' && kind !== 'line' && st.fill;
+    const sw = fillIt ? 0 : w; // filled shapes keep sharp corners
+    const list = [{ tool, w: sw, pts: [p], ...(fillIt ? { fill: 1 } : {}) }, ...tfs.map((tf) => ({ tool, w: sw, pts: [tf(p)], tf, ...(fillIt ? { fill: 1 } : {}) }))];
+    st.stroke = { id: e.pointerId, shape: kind === 'pen' ? null : kind, startMm, fi: st.sel, list };
     drawBig();
   });
   // Pointer -> [face, x, y] on whatever face is under it (the selected face in One Face view).
@@ -601,29 +917,35 @@ export function createDrawPage(ctx) {
       drawBig();
       return;
     }
+    if (st.moving && st.moving.id === e.pointerId) { selectMove(e); return; }
     if (!st.stroke || st.stroke.id !== e.pointerId) return;
-    if (st.stroke.free) {
-      const px = pxOf(e), S = st.stroke, main = S.list[0];
-      if (S.line) main.pts = freeAlong(S.startPx, px, true);
-      else {
+    const S = st.stroke, pr = pressureOf(e);
+    if (S.free) {
+      const px = pxOf(e), main = S.list[0];
+      if (S.shape) main.pts = shapePts(S.shape, S.startMm, snapMm(S.fi, mmAt(e, S.fi)), e.shiftKey).map((q) => freeOfMm(S.fi, q));
+      else if (S.line) {
+        let end = px;
+        const fi = view.faceAt(px);
+        if (fi != null) end = apply2(view.P(fi), snapMm(fi, mmAt(e, fi)));
+        main.pts = freeAlong(S.startPx, end, true);
+      } else {
         if (Math.hypot(px[0] - S.lastPx[0], px[1] - S.lastPx[1]) < 1.5) return;
-        main.pts.push(...freeAlong(S.lastPx, px, false));
+        main.pts.push(...freeAlong(S.lastPx, px, false).map((q) => withP(q, pr)));
         S.lastPx = px;
       }
       drawBig();
       return;
     }
-    const p = toShared(e);
-    const [main, mir] = st.stroke.list;
-    if (st.stroke.line) {
-      main.pts = [st.stroke.start, p];
-      if (mir) mir.pts = [mirrorShared(st.stroke.start), mirrorShared(p)];
+    if (S.shape) {
+      const pts = shapePts(S.shape, S.startMm, snapMm(S.fi, mmAt(e, S.fi)), e.shiftKey).map((q) => apply2(invert(fwd(S.fi)), q));
+      for (const x of S.list) x.pts = x.tf ? pts.map(x.tf) : pts;
     } else {
+      const p = withP(toShared(e), pr);
+      const main = S.list[0];
       const last = main.pts[main.pts.length - 1];
-      const Pk = view.P(st.sel); const minStep = 1.5 / (Math.sqrt(Math.abs(Pk.a * Pk.d - Pk.b * Pk.c)) * geo.frames[st.sel].R); // ~1.5 px
+      const minStep = 1.5 / (pxPerMm(st.sel) * geo.frames[st.sel].R); // ~1.5 px
       if (Math.hypot(p[0] - last[0], p[1] - last[1]) < minStep) return;
-      main.pts.push(p);
-      if (mir) mir.pts.push(mirrorShared(p));
+      for (const x of S.list) x.pts.push(x.tf ? x.tf(p) : p);
     }
     drawBig();
   });
@@ -634,15 +956,16 @@ export function createDrawPage(ctx) {
       if (r) ctx.pictures.move(D.fi, r.ox || 0, r.oy || 0, true);
       return;
     }
+    if (st.moving && st.moving.id === e.pointerId) { st.moving = null; ctx.commit(); renderAll(); return; }
     if (!st.stroke || st.stroke.id !== e.pointerId) return;
     const d = ensureDraft();
-    const round = (p) => [Math.round(p[0] * 1e4) / 1e4, Math.round(p[1] * 1e4) / 1e4];
-    const roundF = ([f, x, y]) => [f, Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];
-    if (st.stroke.free) {
-      const m = st.stroke.list[0];
-      if (m.pts.length) d.strokes.push({ tool: m.tool, free: 1, w: Math.round(m.w * 1e4) / 1e4, pts: m.pts.map(roundF) });
-    } else for (const s of st.stroke.list) d.strokes.push({ tool: s.tool, w: Math.round(s.w * 1e4) / 1e4, pts: s.pts.map(round), ...(s.mirrorOf ? { m: 1 } : {}) });
+    const S = st.stroke;
     st.stroke = null;
+    const g = S.list.length > 1 ? newGroup() : null;
+    for (const x of S.list) {
+      if (!x.pts.length || (S.shape && x.pts.length < 2)) continue;
+      d.strokes.push(cleanStroke({ ...x, ...(g != null ? { g } : {}) }));
+    }
     ctx.commit();
     renderAll();
   };
@@ -681,22 +1004,89 @@ export function createDrawPage(ctx) {
 
     // Tools
     const [dT, bT] = ui.section('Pen');
+    const toolOpts = document.createElement('div');
+    const renderToolOpts = () => {
+      const kids = [];
+      if (st.tool === 'shape') {
+        kids.push(ui.seg(st, 'shape', [['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['poly', 'Polygon'], ['star', 'Star']], { label: 'Shape', onChange: () => renderToolOpts(),
+          hint: 'Drag on the face. Rectangle and ellipse: corner to corner. Polygon and star: from the centre out to a corner. Hold Shift for squares, circles and 15° steps.' }));
+        if (st.shape === 'poly' || st.shape === 'star') kids.push(ui.num(st, 'sides', { label: st.shape === 'star' ? 'Points' : 'Sides', min: 3, max: 12, step: 1, unit: '', onChange: () => {} }));
+        if (st.shape === 'star') kids.push(ui.num(st, 'inner', { label: 'Inner size', min: 0.15, max: 0.9, step: 0.05, unit: '×', onChange: () => {} }));
+        kids.push(ui.check(st, 'fill', { label: 'Filled', onChange: () => {} }));
+      }
+      if (st.tool === 'text') {
+        const inp = document.createElement('input');
+        inp.type = 'text'; inp.value = st.text; inp.maxLength = 40;
+        inp.oninput = () => { st.text = inp.value; };
+        kids.push(ui.field('Text', inp, 'Click the face to place it, centred where you click. It uses this die\'s font.'),
+          ui.num(st, 'textSize', { label: 'Height', min: 0.8, max: 12, step: 0.1, unit: 'mm', onChange: () => {}, hint: 'Height of capital letters.' }));
+      }
+      if (st.tool === 'select') {
+        kids.push(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Click a stroke, shape or text to pick it, then drag to move it. Delete removes it.' }));
+      }
+      if (['pen', 'line', 'shape', 'erase'].includes(st.tool)) {
+        kids.push(ui.num(st, 'width', { label: 'Width', min: 0.3, max: 3, step: 0.05, unit: 'mm', onChange: () => {},
+          hint: 'Stroke width on the face you draw on (faces of another size scale with the drawing). Below about 0.4 mm, lines may not survive printing.' }));
+      }
+      toolOpts.replaceChildren(...kids);
+    };
+    renderToolOpts();
+    const symBox = document.createElement('div');
+    const renderSym = () => {
+      if (st.where !== 'all' || st.tool === 'select') { symBox.replaceChildren(); return; }
+      if (!st.folds) st.folds = geo ? faceSides() : 3;
+      symBox.replaceChildren(
+        ui.seg(st, 'sym', [['none', 'Off'], ['mirror', 'Mirror'], ['rot', 'Rotate'], ['both', 'Both']], { label: 'Symmetry', onChange: () => renderSym(),
+          hint: 'Copies what you draw as you draw it, about the face centre.\nMirror: left/right.\nRotate: turned copies, evenly spaced (set how many).\nBoth: turned copies of the drawing and its mirror image.' }),
+        ...(st.sym === 'rot' || st.sym === 'both' ? [ui.num(st, 'folds', { label: 'Copies around', min: 2, max: 12, step: 1, unit: '', onChange: () => {}, hint: 'Starts at the number of sides of the face.' })] : []),
+      );
+    };
+    renderSym();
     bT.append(
-      ui.seg(st, 'tool', [['pen', 'Pen'], ['line', 'Line'], ['erase', 'Eraser']], { label: 'Tool', onChange: () => {} }),
-      ui.num(st, 'width', { label: 'Width', min: 0.3, max: 3, step: 0.05, unit: 'mm', onChange: () => {},
-        hint: 'Stroke width on the face you draw on (faces of another size scale with the drawing). Below about 0.4 mm, lines may not survive printing.' }),
+      ui.seg(st, 'tool', [['pen', 'Pen'], ['line', 'Line'], ['shape', 'Shape'], ['text', 'Text'], ['erase', 'Eraser'], ['select', 'Select']], { label: 'Tool', onChange: () => { if (st.tool !== 'select') st.picked = null; renderPanel(); drawBig(); } }),
+      toolOpts,
       ui.seg(st, 'where', [['all', 'Every face'], ['here', 'Only where I draw']], { label: 'Strokes go on', onChange: () => renderPanel(),
         hint: 'Every face: what you draw is copied to every numbered face (turned or mirrored per face).\nOnly where I draw: the stroke is engraved just where you put it, and in the Unfolded view it can carry on across edges onto neighbouring faces. Turning or mirroring a face doesn\'t move these strokes.' }),
-      ...(st.where === 'all' ? [ui.check(st, 'symmetric', { label: 'Mirror left/right as I draw', onChange: () => {} })] : []),
+      symBox,
+      ui.check(st, 'snap', { label: 'Snap to centre, corners and edge middles', onChange: () => {},
+        hint: 'Points within a few pixels of the face centre, a corner or the middle of an edge jump onto it: handy for lines, shapes and text.' }),
+      ui.check(st, 'pressure', { label: 'Pen pressure changes width', onChange: () => {},
+        hint: 'With a stylus (e.g. Apple Pencil or a drawing tablet), pressing harder draws wider, up to twice the set width. A mouse or finger always draws at the set width.' }),
     );
     const row = document.createElement('div');
     row.className = 'row-btns';
-    const undoLast = btn('Undo Stroke', () => { const dd = draft(); if (dd?.strokes.length) { if (dd.strokes.pop().m) dd.strokes.pop(); ctx.commit(); renderAll(); } }, 'Remove the last stroke (with its mirror image, if any)');
+    const undoLast = btn('Undo Stroke', () => {
+      const dd = draft();
+      if (!dd?.strokes.length) return;
+      const last = dd.strokes.pop();
+      if (last.g != null) while (dd.strokes.length && dd.strokes[dd.strokes.length - 1].g === last.g) dd.strokes.pop();
+      else if (last.m) dd.strokes.pop();
+      st.picked = null; ctx.commit(); renderAll();
+    }, 'Remove the last stroke, shape, text or template (with its symmetry copies)');
     undoLast.disabled = !d.strokes.length;
-    const clear = btn('Clear Drawing', () => { if (!draft()?.strokes.length || !confirm('Clear the whole drawing? (Undo brings it back.)')) return; draft().strokes = []; ctx.commit(); renderAll(); });
+    const clear = btn('Clear Drawing', () => { if (!draft()?.strokes.length || !confirm('Clear the whole drawing? (Undo brings it back.)')) return; draft().strokes = []; st.picked = null; ctx.commit(); renderAll(); });
     clear.disabled = !d.strokes.length;
     row.append(undoLast, clear);
     bT.append(row);
+    const extra = [];
+    if (st.tool === 'select' && st.picked != null && d.strokes[st.picked]) {
+      const [dS, bS] = ui.section('Selected');
+      const r1 = document.createElement('div'); r1.className = 'row-btns';
+      r1.append(btn('↺ 15°', () => transformPicked(15, 1)), btn('↻ 15°', () => transformPicked(-15, 1)), btn('Smaller', () => transformPicked(0, 1 / 1.15)), btn('Bigger', () => transformPicked(0, 1.15)));
+      const r2 = document.createElement('div'); r2.className = 'row-btns';
+      r2.append(
+        btn('Duplicate', () => { const dd = draft(); const x = structuredClone(dd.strokes[st.picked]); delete x.g; dd.strokes.push(x); st.picked = dd.strokes.length - 1; transformPicked(0, 1); }, 'A copy on top; drag it away'),
+        btn('Delete', () => deletePicked(), '', 'danger'),
+      );
+      bS.append(r1, r2);
+      extra.push(dS);
+    }
+    const [dTpl, bTpl] = ui.section('Templates', false);
+    bTpl.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Starter designs fitted to this face\'s shape, using the pen width. They go on every face; edit them like your own strokes (Select to move or delete parts).' }));
+    const tg = document.createElement('div'); tg.className = 'row-btns';
+    for (const [id, label] of TEMPLATES) tg.append(btn(label, () => addTemplate(id)));
+    bTpl.append(tg);
+    extra.push(dTpl);
 
     // Selected face: turn / mirror / blank
     const [dF, bF] = ui.section('This face');
@@ -778,7 +1168,7 @@ export function createDrawPage(ctx) {
     note.replaceChildren(floorNote(opts.margin));
     const [dC, bC] = ui.section('Copy to other dice', false);
     ctx.copyTo(bC, 'drawing');
-    p.append(dT, dF, dE, dC);
+    p.append(dT, ...extra, dF, dE, dC);
     function floorNote(margin) {
       const floor = geo ? Math.max(0, ...geo.drawable.map((i) => geo.floor[i] || 0)) : 0;
       if (floor <= Math.max(0, margin) + 0.005) return '';

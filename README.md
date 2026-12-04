@@ -55,12 +55,20 @@ Both modes of the Graphics page have **Copy to Other Dice**: tick dice in the se
 - Undo reverses a copy in one step.
 
 ### Draw on the faces
-The **Graphics** page (switch at the top of the panel), in **Drawing** mode, shows one face of the die, flat. Draw on it with a pen, straight lines or an eraser, and the drawing appears on every numbered face. The strip below shows each face's copy:
+The **Graphics** page (switch at the top of the panel), in **Drawing** mode, shows one face of the die, flat. Draw on it with the pen, lines, shapes or text (or rub out with the eraser), and the drawing appears on every numbered face. The strip below shows each face's copy:
 
 ![The Graphics page: one face of a D20 with a drawing, and a strip of every face below](docs/images/draw-page.png)
 
 - **Turn** a face's copy by one side of the face (or any angle), **mirror** it, or **leave the face blank**. **Use This on Every Face** copies one face's turn and mirror to all.
-- **Mirror left/right as I draw** makes symmetric designs.
+- **Tools:** *Pen*, *Line*, *Shape* (rectangle, ellipse, polygon or star, outlined or filled; hold Shift for squares, circles and 15° steps), *Text* (type it in the panel, click to place; it uses the die's font, sized by capital height), *Eraser* and *Select*.
+- **Select** picks a stroke, shape or text: drag to move it, turn it in 15° steps, make it bigger or smaller, duplicate it, or press Delete.
+- **Symmetry** copies what you draw as you draw it, about the face centre: *Mirror* (left/right), *Rotate* (evenly turned copies, starting at the face's number of sides) or *Both*.
+- **Snap** pulls points onto the face centre, its corners and the middles of its edges.
+- **Pen pressure:** with a stylus (Apple Pencil, drawing tablet), pressing harder draws wider, up to twice the set width.
+- **Templates:** ring, double ring, face outline, corner dots, corner stars, sunburst, vine and a rune ring, fitted to the face's shape. They're ordinary strokes afterwards, so you can move or delete parts with Select. **Undo Stroke** removes a whole template, text or symmetric set at once.
+
+![A D20 with a vine template, rotated stars and text, applied](docs/images/drawing-tools.png)
+
 - **Strokes go on: Only where I draw** engraves a stroke just where you put it instead of copying it. In the Unfolded view these strokes can carry on across edges onto neighbouring faces, like a vine wrapping round the die. They work alongside the copied drawing, aren't affected by a face's turn or mirror, and still go on faces left blank.
 - **Unfolded** (top left of the drawing) lays the whole die out flat, so you can see how the copies sit next to each other. Draw on any face there and every face updates; the face you draw on becomes the selected one.
 - **Drawing depth** (under *On the die*) cuts the drawing deeper or shallower than the numbers, or leave **Same depth as the numbers** ticked. On sharp edges, deeper cuts keep the drawing and the numbers on neighbouring faces a little further from the edge, so the numbers can get slightly smaller.
