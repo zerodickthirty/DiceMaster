@@ -252,6 +252,23 @@ face that is down). Unnumbered faces such as crystal tips count as rerolls.
 
 ![Balance page](docs/images/balance-page.png)
 
+**Compare with** (top right of the Balance page) builds any earlier step from History alongside the current
+design: each card adds the earlier rating and offset ("before: 44 µm (0.22%) → now 86% closer to centre"),
+the sidebar shows "0.22% → 0.03%", and each number's bar gets a tick where it was before.
+
+**Simulated Rolls** rolls every die 1,000 to 1,000,000 times from its estimated odds and shows each number's
+count against a fair die's average. A note under each die says how much luck alone moves the counts at that
+many rolls, whether the lean would show, and roughly how many rolls it would take to notice it. **Roll Again**
+draws a fresh set of rolls.
+
+![Comparing with an earlier version](docs/images/balance-compare.png)
+
+### Works offline
+After one visit, DiceMaster keeps every file it needs (the app, fonts, the geometry engine) in the browser,
+so it opens and builds dice with no connection. Installing it to the home screen or as an app (from the
+browser's menu) works the same way. When a new version is published, it downloads in the background and a
+message asks you to reload.
+
 ### Undo, share links and pictures
 - **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. Hover them to see what they'll undo or redo.
 - **History:** the ☰ button lists every change by name (for example *Depth: 0.6 → 1.2* or *D6 #1: Face 6 text*); click one to jump straight back to it. Steps after it stay in the list (greyed) until you make a new change, so you can jump forward again.

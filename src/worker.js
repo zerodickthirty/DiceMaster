@@ -15,7 +15,9 @@ let wasmPromise = null;
 const fonts = new Map();
 const cache = new Map(); // key -> result (kept small, LRU-ish)
 const CACHE_MAX = 24;
-let latest = 0;
+// Newest request per lane: 'main' (the design) and 'compare' (an earlier
+// version, on the Balance page) don't cancel each other.
+const latest = {};
 
 function getWasm() {
   if (!wasmPromise) {
@@ -89,8 +91,9 @@ self.onmessage = async (e) => {
   // actually build (defaults to all).
   // Each job names its font (dice can override the set's font); buffers
   // arrive once per font.
-  const { id, jobs, build: buildIds, fontBuffers: incoming = {}, matchSet } = e.data;
-  latest = Math.max(latest, id);
+  const { id, lane = 'main', jobs, build: buildIds, fontBuffers: incoming = {}, matchSet } = e.data;
+  latest[lane] = Math.max(latest[lane] || 0, id);
+  const stale = () => id < latest[lane];
   try {
     const wasm = await getWasm();
     for (const [k, buf] of Object.entries(incoming)) if (!fonts.has(k)) fonts.set(k, parse(buf));
@@ -110,7 +113,7 @@ self.onmessage = async (e) => {
     const toBuild = buildIds ? buildIds.map((d) => jobs.find((j) => j.dieId === d)).filter(Boolean) : jobs;
     for (const job of toBuild) {
       await yieldToQueue();
-      if (id < latest) return; // superseded
+      if (stale()) return; // superseded
       const settings = { ...job.settings, setScale };
       const key = `${job.fontKey}|${JSON.stringify(settings)}`;
       const post = (res, cached, extra = {}) => {
@@ -122,7 +125,7 @@ self.onmessage = async (e) => {
           overlays: { regions: res.overlays.regions.slice(), boxes: res.overlays.boxes.slice() },
           stats: { ...res.stats, cached },
         };
-        self.postMessage({ id, ok: true, kind: 'die', dieId: job.dieId, setScale, ...extra, ...out },
+        self.postMessage({ id, lane, ok: true, kind: 'die', dieId: job.dieId, setScale, ...extra, ...out },
           [out.positions.buffer, out.indices.buffer, out.triLabel.buffer, out.overlays.regions.buffer, out.overlays.boxes.buffer,
             ...(out.core ? [out.core.positions.buffer, out.core.indices.buffer] : [])]);
       };
@@ -139,7 +142,7 @@ self.onmessage = async (e) => {
           if (!cres) { cres = build(wasm, coarse, fontOf(job)); cache.set(ckey, cres); if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value); }
           post(cres, false, { coarse: true, expectMs: prev });
           await yieldToQueue();
-          if (id < latest) return; // superseded while the coarse one was built
+          if (stale()) return; // superseded while the coarse one was built
         }
         res = build(wasm, settings, fontOf(job));
         lastMs.set(job.dieId, res.stats.ms);
@@ -150,8 +153,8 @@ self.onmessage = async (e) => {
       }
       post(res, cached);
     }
-    self.postMessage({ id, ok: true, kind: 'done', setScale });
+    self.postMessage({ id, lane, ok: true, kind: 'done', setScale });
   } catch (err) {
-    self.postMessage({ id, ok: false, error: String(err?.message || err) });
+    self.postMessage({ id, lane, ok: false, error: String(err?.message || err) });
   }
 };

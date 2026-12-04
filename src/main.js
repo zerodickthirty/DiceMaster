@@ -280,10 +280,10 @@ const fontKeyOf = (entry) => overridesOf(entry).fontKey || settings.fontKey;
  * Settings the worker needs for one die: shared settings, then the die's
  * own fields, then its overrides of shared settings.
  */
-function dieSettings(entry) {
-  const shared = { ...settings };
+function dieSettings(entry, src = settings) {
+  const shared = { ...src };
   for (const k of [...UI_KEYS, ...DIE_KEYS]) delete shared[k];
-  const own = entry.id === settings.activeDie ? pick(settings, DIE_KEYS) : pick(entry, DIE_KEYS);
+  const own = src === settings && entry.id === settings.activeDie ? pick(settings, DIE_KEYS) : pick(entry, DIE_KEYS);
   const ov = own.overrides || {};
   const { layout: ovLayout, fontKey: _f, ...ovRest } = ov;
   delete own.overrides;
@@ -337,6 +337,7 @@ function rebuild() { save(); clearTimeout(debounce); debounce = setTimeout(reque
 
 worker.onmessage = (e) => {
   const r = e.data;
+  if (r.lane === 'compare') { onCompareMessage(r); return; }
   if (!r.ok) {
     doneWaiters.get(r.id)?.(false); doneWaiters.delete(r.id);
     if (r.id === reqId) setStatus('err', r.error);
@@ -2322,10 +2323,14 @@ function balanceRating(offset, size) {
   return ['bad', 'Off-balance'];
 }
 
-/** Centre-of-mass report for the dice built so far. */
-// -------------------------------------------------------------- balance ----
-// The Balance page: centre of mass and number odds for every die in the set.
-let balanceSort = 'odds'; // 'odds' (most likely first) | 'number' (face order)
+// The Balance page: centre of mass and number odds for every die in the set,
+// a roll simulator, and a comparison with an earlier version from History.
+let balanceSort = 'odds';  // 'odds' (most likely first) | 'number' (face order)
+let balanceView = 'odds';  // 'odds' | 'rolls'
+let rollCount = 10000;
+let rollSeq = 0;           // bumped by Roll Again
+const rollCache = new Map(); // die id -> { odds, count, seq, counts }
+const compare = { snap: null, label: '', results: new Map(), id: 0, pending: 0, error: '' };
 
 /** Per-number odds with their change from fair, or null. */
 function oddsRows(odds) {
@@ -2333,44 +2338,150 @@ function oddsRows(odds) {
   return odds.map((o) => ({ ...o, rel: o.p / o.fair - 1 }));
 }
 const oddsPct = (x) => `${Math.abs(100 * x) < 0.01 ? '<0.01' : Math.abs(100 * x).toFixed(2)}%`;
+const signed = (x) => `${Math.abs(x) < 1e-4 ? '' : x >= 0 ? '+' : '−'}${oddsPct(x)}`;
+const fmtInt = (n) => Math.round(n).toLocaleString('en-US');
+const extremes = (rows) => [Math.max(...rows.map((r) => r.rel)), Math.min(...rows.map((r) => r.rel))];
+const namesAt = (rows, v, strong = true) => rows.filter((r) => Math.abs(r.rel - v) < 1e-7).map((r) => (strong ? `<strong>${escapeHtml(r.name)}</strong>` : escapeHtml(r.name))).join(', ');
 
 /** "Most likely: 8 (…) · least likely: 13 (…)". */
 function oddsLine(rows) {
   if (!rows) return '';
-  const hi = Math.max(...rows.map((r) => r.rel)), lo = Math.min(...rows.map((r) => r.rel));
+  const [hi, lo] = extremes(rows);
   if (hi - lo < 1e-4) return '<div class="odds">Every number equally likely (within 0.01%).</div>';
-  const names = (v) => rows.filter((r) => Math.abs(r.rel - v) < 1e-7).map((r) => `<strong>${escapeHtml(r.name)}</strong>`).join(', ');
-  return `<div class="odds">Most likely: ${names(hi)} (${oddsPct(hi)} more often than fair) · least likely: ${names(lo)} (${oddsPct(lo)} less often)</div>`;
+  return `<div class="odds">Most likely: ${namesAt(rows, hi)} (${oddsPct(hi)} more often than fair) · least likely: ${namesAt(rows, lo)} (${oddsPct(lo)} less often)</div>`;
 }
 
 /** Sidebar version: "most likely 8 · least 13". */
 function oddsBrief(rows) {
-  const hi = Math.max(...rows.map((r) => r.rel)), lo = Math.min(...rows.map((r) => r.rel));
+  const [hi, lo] = extremes(rows);
   if (hi - lo < 1e-4) return '<div class="muted small">All numbers even</div>';
-  const top = (v) => rows.filter((r) => Math.abs(r.rel - v) < 1e-7).map((r) => escapeHtml(r.name)).join(', ');
-  return `<div class="small">Most likely <strong>${top(hi)}</strong> (+${oddsPct(hi)}) · least <strong>${top(lo)}</strong> (−${oddsPct(lo)})</div>`;
+  return `<div class="small">Most likely <strong>${namesAt(rows, hi, false)}</strong> (+${oddsPct(hi)}) · least <strong>${namesAt(rows, lo, false)}</strong> (−${oddsPct(lo)})</div>`;
 }
 
-/** Bar chart of every number. `span` sets the scale (shared across the set). */
-function oddsBars(rows, span) {
+/** A bar from the centre: value v on a scale where ±span fills a side. */
+const barFill = (v, span) => `<i class="${v >= 0 ? 'up' : 'down'}" style="width:${Math.min(50, 50 * Math.abs(v) / span).toFixed(1)}%"></i>`;
+const barTick = (v, span) => `<b class="was" style="left:${(50 + Math.max(-50, Math.min(50, 50 * v / span))).toFixed(1)}%"></b>`;
+
+/** Bar chart of every number (with the earlier version's value as a tick). */
+function oddsBars(rows, span, was) {
   const list = balanceSort === 'odds' ? [...rows].sort((a, b) => b.rel - a.rel) : rows;
-  return `<ul class="odds-bars${list.length > 24 ? ' many' : ''}">${list.map((r) => `<li title="${escapeHtml(r.name)}: ${(100 * r.p).toFixed(3)}% (fair ${(100 * r.fair).toFixed(3)}%)"><span class="on">${escapeHtml(r.name)}</span><span class="bar"><i class="${r.rel >= 0 ? 'up' : 'down'}" style="width:${Math.min(50, 50 * Math.abs(r.rel) / span).toFixed(1)}%"></i></span><span class="rel">${Math.abs(r.rel) < 1e-4 ? '' : r.rel >= 0 ? '+' : '−'}${oddsPct(r.rel)}</span><span class="muted">${(100 * r.p).toFixed(3)}%</span></li>`).join('')}</ul>`;
+  const prev = was ? new Map(was.map((r) => [r.name, r])) : null;
+  return `<ul class="odds-bars${list.length > 24 ? ' many' : ''}">${list.map((r) => {
+    const w = prev?.get(r.name);
+    const tip = `${r.name}: ${(100 * r.p).toFixed(3)}% (fair ${(100 * r.fair).toFixed(3)}%)${w ? `; before ${(100 * w.p).toFixed(3)}%` : ''}`;
+    return `<li title="${escapeHtml(tip)}"><span class="on">${escapeHtml(r.name)}</span><span class="bar">${barFill(r.rel, span)}${w ? barTick(w.rel, span) : ''}</span><span class="rel">${signed(r.rel)}</span><span class="muted">${(100 * r.p).toFixed(3)}%</span></li>`;
+  }).join('')}</ul>`;
 }
 
-function balanceOf(d) {
-  const b = results.get(d.id)?.stats?.balance;
+/** Simulated roll counts for one die (cached until its odds or the count change). */
+function rollsFor(id, rows) {
+  const c = rollCache.get(id);
+  if (c && c.odds === rows.src && c.count === rollCount && c.seq === rollSeq) return c.counts;
+  const cum = []; let t = 0;
+  for (const r of rows) { t += r.p; cum.push(t); }
+  const counts = new Array(rows.length).fill(0);
+  for (let i = 0; i < rollCount; i++) {
+    const u = Math.random() * t;
+    let lo = 0, hi = cum.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < u) lo = m + 1; else hi = m; }
+    counts[lo]++;
+  }
+  rollCache.set(id, { odds: rows.src, count: rollCount, seq: rollSeq, counts });
+  return counts;
+}
+
+/** Rolls view for one die: counts against a fair die's, and whether luck hides the lean. */
+function rollsCard(id, rows) {
+  const counts = rollsFor(id, rows);
+  const n = rollCount;
+  const dev = rows.map((r, i) => counts[i] / (n * r.fair) - 1);
+  const span = Math.max(1e-4, ...dev.map(Math.abs));
+  const [hi] = extremes(rows);
+  const top = rows.find((r) => Math.abs(r.rel - hi) < 1e-7) || rows[0];
+  // Luck: the spread of one number's count, as a share of what's expected.
+  const luck = Math.sqrt((1 - top.fair) / (n * top.fair));
+  const needed = hi > 1e-6 ? 4 * (1 - top.fair) / (top.fair * hi * hi) : Infinity;
+  const extra = n * top.fair * hi;
+  const verdict = hi < 1e-5
+    ? 'This die is as good as fair: any pattern below is luck.'
+    : `${needed > n
+      ? `At ${fmtInt(n)} rolls, luck alone moves each count by about ±${oddsPct(luck)}, more than this die's biggest lean (${oddsPct(hi)} on ${escapeHtml(top.name)}), so this would look like a fair die.`
+      : `At ${fmtInt(n)} rolls the lean (${oddsPct(hi)} on ${escapeHtml(top.name)}) is bigger than luck (about ±${oddsPct(luck)}), so it would start to show.`}
+      You'd need roughly ${needed > 1e9 ? 'billions of' : fmtInt(Number(needed.toPrecision(2)))} rolls to notice it. Over ${fmtInt(n)} rolls, ${escapeHtml(top.name)} comes up about ${extra < 1 ? extra.toFixed(1) : fmtInt(extra)} more time${extra >= 1 && fmtInt(extra) === '1' ? '' : 's'} than on a fair die.`;
+  const list = rows.map((r, i) => ({ r, i, d: dev[i] }));
+  if (balanceSort === 'odds') list.sort((a, b) => b.d - a.d);
+  return `<p class="rolls-verdict">${verdict}</p><ul class="odds-bars rolls${list.length > 24 ? ' many' : ''}">${list.map(({ r, i, d }) => `<li title="${escapeHtml(r.name)}: ${fmtInt(counts[i])} rolls (a fair die averages ${fmtInt(n * r.fair)})"><span class="on">${escapeHtml(r.name)}</span><span class="bar">${barFill(d, span)}</span><span class="rel">${fmtInt(counts[i])}</span><span class="muted">${counts[i] - n * r.fair >= 0 ? '+' : '−'}${fmtInt(Math.abs(counts[i] - n * r.fair))}</span></li>`).join('')}</ul>`;
+}
+
+function balanceOf(d, res = results) {
+  const b = res.get(d.id)?.stats?.balance;
   if (!b) return null;
-  const size = d.id === settings.activeDie ? settings.size : d.size;
+  const size = res === results && d.id === settings.activeDie ? settings.size : d.size;
   const [cls, word] = balanceRating(b.offset, size);
-  return { b, size, cls, word, rows: oddsRows(b.odds) };
+  const rows = oddsRows(b.odds);
+  if (rows) rows.src = b.odds;
+  return { b, size, cls, word, rows };
 }
 
-function balanceSummary(d, x) {
+function balanceSummary(x, was) {
   const { b, size } = x;
   const um = b.offset * 1000;
   const lean = b.leanFace && um >= 1 ? `, heavy toward face ${escapeHtml(b.leanFace)}` : '';
   const depths = b.depths ? `<div class="muted">Depths ${b.depths.min.toFixed(2)}–${b.depths.max.toFixed(2)} mm${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}</div>` : '';
-  return `<div>Centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}`;
+  let before = '';
+  if (was) {
+    const wum = was.b.offset * 1000;
+    const change = was.b.offset > 1e-9 ? b.offset / was.b.offset - 1 : 0;
+    const word = Math.abs(change) < 0.02 ? 'about the same' : change < 0 ? `${Math.round(-100 * change)}% closer to centre` : `${Math.round(100 * change)}% further off centre`;
+    before = `<div class="was-line"><span class="badge ${was.cls}">${was.word}</span> before: ${wum < 1 ? 'under 1' : wum.toFixed(0)} µm (${(100 * was.b.offset / was.size).toFixed(2)}%) → now ${word}</div>`;
+  }
+  return `<div>Centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}${before}`;
+}
+
+// ---- comparing with an earlier version ----
+function requestCompare(entry) {
+  compare.results = new Map();
+  compare.error = '';
+  if (!entry) { compare.snap = null; compare.label = ''; compare.pending = 0; renderBalance(); return; }
+  compare.snap = entry.snap;
+  compare.label = entry.label;
+  const snap = normalize(JSON.parse(entry.snap));
+  const fontOf = (d) => d.overrides?.fontKey || snap.fontKey;
+  const keys = [...new Set(snap.dice.map(fontOf))];
+  const missing = keys.filter((k) => !fontBuffers.has(k));
+  if (missing.length) {
+    compare.pending = snap.dice.length;
+    renderBalance();
+    Promise.all(missing.map((k) => loadFont(k).catch(() => null))).then(() => {
+      if (compare.snap !== entry.snap) return;
+      if (keys.every((k) => fontBuffers.has(k))) requestCompare(entry);
+      else { compare.error = 'That version uses a font that isn\'t available in this browser.'; compare.pending = 0; renderBalance(); }
+    });
+    return;
+  }
+  const id = ++compare.id;
+  compare.pending = snap.dice.length;
+  compare.dice = snap.dice;
+  const jobs = snap.dice.map((d) => ({ dieId: d.id, fontKey: fontOf(d), settings: dieSettings(d, snap) }));
+  const msg = { id, lane: 'compare', jobs, fontBuffers: {}, matchSet: snap.matchSet };
+  for (const k of keys) if (!sentFonts.has(k)) { msg.fontBuffers[k] = fontBuffers.get(k).slice(0); sentFonts.add(k); }
+  worker.postMessage(msg);
+  renderBalance();
+}
+function onCompareMessage(r) {
+  if (r.id !== compare.id) return;
+  if (!r.ok) { compare.error = r.error; compare.pending = 0; renderBalance(); return; }
+  if (r.kind === 'done') { compare.pending = 0; renderBalance(); return; }
+  if (r.coarse) return;
+  compare.results.set(r.dieId, { stats: r.stats });
+  compare.pending = Math.max(0, compare.pending - 1);
+  renderBalance();
+}
+/** History steps to compare with (newest first), not counting the current one. */
+function compareChoices() {
+  const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return history.stack.map((h, i) => ({ h, i })).filter(({ i }) => i !== history.index).reverse()
+    .map(({ h, i }) => ({ h, text: `Step ${i}: ${h.label} (${fmt(h.time)})` }));
 }
 
 function renderBalance() {
@@ -2378,17 +2489,22 @@ function renderBalance() {
   const panel = document.getElementById('balancePanel');
   const stage = document.getElementById('balanceStage');
   const dice = settings.dice;
-  const all = dice.map((d) => ({ d, x: balanceOf(d) }));
+  const comparing = !!compare.snap;
+  const prevDice = comparing ? (compare.dice || []) : [];
+  const all = dice.map((d) => {
+    const old = prevDice.find((p) => p.id === d.id);
+    return { d, x: balanceOf(d), was: old ? balanceOf(old, compare.results) : null, inOld: !!old };
+  });
   const ready = all.filter((a) => a.x);
   // One scale for every chart, so the dice can be compared at a glance.
-  const span = Math.max(1e-4, ...ready.flatMap((a) => (a.x.rows || []).map((r) => Math.abs(r.rel))));
+  const span = Math.max(1e-4, ...all.flatMap((a) => [...(a.x?.rows || []), ...(a.was?.rows || [])].map((r) => Math.abs(r.rel))));
   const pending = dice.length - ready.length;
 
   // Sidebar: the set at a glance, and the balancing option.
   panel.innerHTML = `<div class="balance-intro">
       <p>Each die's centre of mass, measured on the finished mesh against the same die without numbers (solid material), and how that changes which numbers come up.</p>
-      <ul class="balance-list">${all.map(({ d, x }) => `<li><button type="button" class="link bal-jump" data-die="${escapeHtml(d.id)}">${escapeHtml(dieName(d))}</button> ${x
-        ? `<span class="badge ${x.cls}">${x.word}</span> <span class="muted">${(100 * x.b.offset / x.size).toFixed(2)}%</span>${x.rows ? oddsBrief(x.rows) : ''}`
+      <ul class="balance-list">${all.map(({ d, x, was }) => `<li><button type="button" class="link bal-jump" data-die="${escapeHtml(d.id)}">${escapeHtml(dieName(d))}</button> ${x
+        ? `<span class="badge ${x.cls}">${x.word}</span> <span class="muted">${was ? `${(100 * was.b.offset / was.size).toFixed(2)}% → ` : ''}${(100 * x.b.offset / x.size).toFixed(2)}%</span>${x.rows ? oddsBrief(x.rows) : ''}`
         : '<span class="muted">building…</span>'}</li>`).join('')}</ul>
     </div>`;
   const opts = document.createElement('div');
@@ -2399,23 +2515,41 @@ function renderBalance() {
   }));
   const note = document.createElement('p');
   note.className = 'muted small';
-  note.textContent = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its centre of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear.';
+  note.textContent = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its centre of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear. Rolls are simulated from these odds.';
   opts.append(note);
   panel.append(opts);
   for (const b of panel.querySelectorAll('.bal-jump')) b.onclick = () => stage.querySelector(`[data-card="${CSS.escape(b.dataset.die)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   // Stage: one card per die, with every number.
+  const choices = compareChoices();
+  const seg = (attr, cur, items) => `<div class="seg balance-seg" role="group">${items.map(([v, t]) => `<button type="button" data-${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  const status = pending ? `Building ${pending} ${pending > 1 ? 'dice' : 'die'}…`
+    : balanceView === 'odds' ? `Bars share one scale: full width is ${oddsPct(span)} from fair.${comparing ? ' Ticks mark the earlier version.' : ''}`
+      : `${fmtInt(rollCount)} simulated rolls of each die. Bars show each count against a fair die's average.`;
+  const cmpStatus = compare.error ? `<span class="err small">${escapeHtml(compare.error)}</span>` : comparing && compare.pending ? '<span class="muted small">Building the earlier version…</span>' : '';
   const scroll = stage.querySelector('.balance-grid')?.scrollTop || 0;
-  stage.innerHTML = `<div class="balance-head"><h2>Balance: ${dice.length === 1 ? escapeHtml(dieName(dice[0])) : `whole set (${dice.length} dice)`}</h2>
-      <span class="muted small">${pending ? `Building ${pending} ${pending > 1 ? 'dice' : 'die'}…` : `Bars share one scale: full width is ${oddsPct(span)} from fair.`}</span>
-      <div class="seg balance-sort" role="group" aria-label="Sort numbers"><button type="button" data-sort="odds" class="${balanceSort === 'odds' ? 'on' : ''}">Most Likely First</button><button type="button" data-sort="number" class="${balanceSort === 'number' ? 'on' : ''}">Face Order</button></div>
+  stage.innerHTML = `<div class="balance-head">
+      <h2>Balance: ${dice.length === 1 ? escapeHtml(dieName(dice[0])) : `whole set (${dice.length} dice)`}</h2>
+      ${seg('view', balanceView, [['odds', 'Odds'], ['rolls', 'Simulated Rolls']])}
+      ${balanceView === 'rolls' ? `<select class="roll-count" aria-label="Rolls per die">${[1000, 10000, 100000, 1000000].map((n) => `<option value="${n}"${n === rollCount ? ' selected' : ''}>${fmtInt(n)} rolls</option>`).join('')}</select><button type="button" class="roll-again">Roll Again</button>` : ''}
+      ${seg('sort', balanceSort, [['odds', 'Most Likely First'], ['number', 'Face Order']])}
+      <div class="balance-sub"><span class="muted small">${status}</span>
+        <label class="compare-pick small">Compare with <select class="compare-with"${choices.length ? '' : ' disabled'}><option value="">${choices.length ? 'Nothing' : 'No earlier versions yet'}</option>${choices.map((c, k) => `<option value="${k}"${c.h.snap === compare.snap ? ' selected' : ''}>${escapeHtml(c.text)}</option>`).join('')}</select></label>${cmpStatus}</div>
     </div>
-    <div class="balance-grid">${all.map(({ d, x }) => `<section class="balance-card" data-card="${escapeHtml(d.id)}">
+    <div class="balance-grid">${all.map(({ d, x, was, inOld }) => `<section class="balance-card" data-card="${escapeHtml(d.id)}">
       <h3>${escapeHtml(dieName(d))} ${x ? `<span class="badge ${x.cls}">${x.word}</span>` : ''}</h3>
-      ${x ? `${balanceSummary(d, x)}${oddsLine(x.rows)}${x.rows ? oddsBars(x.rows, span) : ''}` : '<p class="muted">Building…</p>'}
+      ${!x ? '<p class="muted">Building…</p>'
+        : `${balanceSummary(x, was)}${comparing && !inOld ? '<div class="was-line muted">Not in the earlier version.</div>' : ''}${oddsLine(x.rows)}${x.rows ? (balanceView === 'rolls' ? rollsCard(d.id, x.rows) : oddsBars(x.rows, span, was?.rows)) : ''}`}
     </section>`).join('')}</div>`;
   stage.querySelector('.balance-grid').scrollTop = scroll;
   for (const b of stage.querySelectorAll('[data-sort]')) b.onclick = () => { balanceSort = b.dataset.sort; renderBalance(); };
+  for (const b of stage.querySelectorAll('[data-view]')) b.onclick = () => { balanceView = b.dataset.view; renderBalance(); };
+  const rc = stage.querySelector('.roll-count');
+  if (rc) rc.onchange = () => { rollCount = Number(rc.value); renderBalance(); };
+  const again = stage.querySelector('.roll-again');
+  if (again) again.onclick = () => { rollSeq++; renderBalance(); };
+  const cw = stage.querySelector('.compare-with');
+  cw.onchange = () => requestCompare(cw.value === '' ? null : choices[Number(cw.value)].h);
 }
 
 // -------------------------------------------------------------- presets ----

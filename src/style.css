@@ -340,9 +340,9 @@ body.page-balance .balance-stage { display: flex; flex-direction: column; positi
 .balance-intro .bal-jump { font-weight: 600; padding: 0; }
 .balance-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 14px 18px 10px; border-bottom: 1px solid var(--line); flex: none; }
 .balance-head h2 { margin: 0; font-size: 17px; }
-.balance-head .balance-sort { margin-left: auto; font-size: 13px; }
-.balance-head .balance-sort button { padding: 5px 10px; flex: none; }
-.balance-sort button.on { background: var(--accent); color: #fff; }
+
+
+
 .balance-grid { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 60px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; align-content: start; }
 .balance-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; scroll-margin-top: 14px; }
 .balance-card h3 { margin: 0 0 6px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
@@ -362,3 +362,20 @@ body.page-balance .balance-stage { display: flex; flex-direction: column; positi
   body.page-balance .stage { height: 56vh; height: 56svh; }
   .balance-grid { grid-template-columns: 1fr; padding: 12px; }
 }
+.balance-head .balance-seg { font-size: 13px; }
+.balance-head .balance-seg button { padding: 5px 10px; flex: none; }
+.balance-seg button.on { background: var(--accent); color: #fff; }
+.balance-head .balance-seg:has([data-sort]) { margin-left: auto; }
+.balance-sub .err { color: var(--err); }
+.balance-head select, .balance-head .roll-again { font: inherit; font-size: 13px; padding: 4px 8px; }
+.balance-sub { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.compare-pick { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.compare-pick select { max-width: 280px; font: inherit; font-size: 12px; padding: 3px 6px; }
+.balance-card .was-line { margin-top: 3px; font-size: 12px; }
+.odds-bars .bar b.was { position: absolute; top: -1px; bottom: -1px; width: 2px; margin-left: -1px; background: var(--text); opacity: .75; }
+.rolls-verdict { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.odds-bars.rolls .bar i.up { background: #4a7fc0; }
+.odds-bars.rolls .bar i.down { background: #b08a3a; }
+.balance-head select { width: auto; flex: none; }
+.balance-head .roll-again { flex: none; width: auto; }
+.compare-pick { white-space: nowrap; }
