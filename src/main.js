@@ -6,7 +6,7 @@ import { Viewer } from './viewer.js';
 import { toSTL, to3MF, to3MFMulti, stlZip, plateLayout } from './export.js';
 import { toSTEP } from './step.js';
 import { DICE, buildDie } from './core/dice.js';
-import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues } from './core/build.js';
+import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues, drawingHas } from './core/build.js';
 import { localFontsSupported, listLocalFonts, loadLocalFont, facesFromFile } from './localfonts.js';
 import { rememberFont, savedFonts, forgetFont } from './fontstore.js';
 import { DEFAULT_TRACE, readAsDataURL, traceImage, drawPreview } from './images.js';
@@ -184,7 +184,7 @@ function dieSettings(entry) {
   const { layout: ovLayout, fontKey: _f, ...ovRest } = ov;
   delete own.overrides;
   // The Draw page's draft stays out of builds: only what was applied is engraved.
-  if (own.drawing) { const { draft: _d, ...applied } = own.drawing; own.drawing = applied.contours?.length ? applied : null; }
+  if (own.drawing) { const { draft: _d, ...applied } = own.drawing; own.drawing = drawingHas(applied) ? applied : null; }
   return { ...shared, ...ovRest, ...own, layout: { ...shared.layout, ...(ovLayout || {}) }, faceOverrides: own.faceOverrides || {} };
 }
 
@@ -1015,7 +1015,7 @@ function buildPanel() {
         hint: 'Numbers stay at least this far inside the border. Larger values make the numbers smaller.' }),
     ] : []),
   );
-  const [dDraw, bDraw] = section('Drawing', !!settings.drawing?.contours?.length, 'A design you draw on the Draw page, repeated on every numbered face (each face can turn or mirror its copy). It is cut with the same depth and style as the numbers.');
+  const [dDraw, bDraw] = section('Drawing', drawingHas(settings.drawing), 'A design you draw on the Draw page, repeated on every numbered face (each face can turn or mirror its copy). It is cut with the same depth and style as the numbers.');
   renderDrawingSection(bDraw);
   const [dBal, bBal] = section('Balance', false);
   bBal.append(check(S, 'balance', {
@@ -2134,7 +2134,7 @@ $('#resetAll').onclick = () => {
 /** Surface tab: the drawing applied to this die (made on the Draw page). */
 function renderDrawingSection(body) {
   const d = settings.drawing;
-  const has = !!d?.contours?.length;
+  const has = drawingHas(d);
   const p = document.createElement('p');
   p.className = 'muted small';
   p.textContent = has

@@ -255,6 +255,28 @@ test('drawing depth: own depth cuts deeper/shallower, edges stay sound, limits g
   assert.ok(floor(1.5) > floor(0.3), 'deeper drawing stays further from sharp edges');
 });
 
+test('drawing: strokes only where drawn go on just those faces, even blank ones, alongside the repeated drawing', () => {
+  const ring = (cx, cy, r, n, rev) => Array.from({ length: n }, (_, i) => { const a = (rev ? -1 : 1) * i / n * Math.PI * 2; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
+  const blob = [ring(-0.62, -0.62, 0.14, 24)];
+  const build = (drawing) => {
+    const r = buildDieMesh(wasm, settingsFor('d6', {}, { drawing }), font);
+    assert.equal(r.stats.genus, 0);
+    return r.stats.volume;
+  };
+  const plain = build(null);
+  const one = plain - build({ contours: [], free: { 0: blob } });
+  const two = plain - build({ contours: [], free: { 0: blob, 3: blob } });
+  assert.ok(one > 0.5 && Math.abs(two - 2 * one) < one * 0.2, `one ${one} two ${two}`);
+  // A blank face (for the repeated drawing) still gets its own strokes.
+  const blank = plain - build({ contours: [], free: { 0: blob }, faces: { 0: { off: true } } });
+  assert.ok(Math.abs(blank - one) < 1e-6);
+  // Together with a repeated drawing.
+  const rep = plain - build({ contours: [ring(0.4, 0.4, 0.15, 24)] });
+  const both = plain - build({ contours: [ring(0.4, 0.4, 0.15, 24)], free: { 0: blob } });
+  assert.ok(Math.abs(both - rep - one) < one * 0.2, `both ${both} rep ${rep} one ${one}`);
+  for (const type of ['d4', 'd20']) buildDieMesh(wasm, settingsFor(type, {}, { drawing: { free: { 1: blob, 2: blob } } }), font);
+});
+
 test('unfolded net: every face placed, no overlaps, shared edges line up, nothing mirrored', () => {
   for (const type of Object.keys(DICE)) {
     const die = buildDie(type, { ...DEFAULT_SETTINGS, size: DICE[type].defaultSize, rounding: 0, chamfer: 0 });

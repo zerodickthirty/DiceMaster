@@ -10,10 +10,10 @@
  *   c_f + R_f · Rot(rot_f) · Mirror_f · p      (face 2D frame, v = up).
  */
 import { traceField } from './core/trace.js';
-import { faceDrawFrame } from './core/build.js';
+import { faceDrawFrame, drawingHas } from './core/build.js';
 import { insetPolygon } from './core/layout.js';
 import { DICE } from './core/dice.js';
-import { unfold } from './core/net.js';
+import { unfold, faceAdjacency, hinge } from './core/net.js';
 
 const TRACE_PX = 1024;
 
@@ -21,7 +21,7 @@ export function createDrawPage(ctx) {
   // ctx: { panel, stage, ui: { section, num, check, seg, field },
   //        state() -> { type, name, result, drawing, dice:[{id,name}], activeId, color, ink },
   //        commit(), activateDie(id), apply(applied|null), back() }
-  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face' };
+  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all' };
   try { if (localStorage.getItem('dicemaster.drawView') === 'net') st.view = 'net'; } catch {}
   let geo = null; // { faces, frames, drawable, glyphs, names, key }
 
@@ -56,7 +56,7 @@ export function createDrawPage(ctx) {
     const frames = faces.map((f) => (f.flat?.length >= 3 ? faceDrawFrame(f) : null));
     const glyphs = faces.map(() => []);
     for (const g of r.glyphs || []) glyphs[g.face]?.push(...g.rings);
-    geo = { faces, frames, drawable, glyphs, names: r.faceNames || [], floor: faces.map((_, i) => r.drawFloor?.[i] || 0) };
+    geo = { faces, frames, drawable, glyphs, names: r.faceNames || [], floor: faces.map((_, i) => r.drawFloor?.[i] || 0), adj: faceAdjacency(faces), hinges: new Map() };
     if (!drawable.includes(st.sel)) st.sel = drawable[0] ?? null;
   }
 
@@ -74,6 +74,38 @@ export function createDrawPage(ctx) {
     const det = M.a * M.d - M.b * M.c;
     return { a: M.d / det, b: -M.b / det, c: -M.c / det, d: M.a / det, e: (M.c * M.f - M.d * M.e) / det, f: (M.b * M.e - M.a * M.f) / det };
   };
+
+  // Strokes drawn "only where I draw": points are [face, x, y] relative to
+  // that face (centre c, radius R) and are never copied or turned.
+  const hingeOf = (f, g) => {
+    const k = `${f},${g}`;
+    if (!geo.hinges.has(k)) geo.hinges.set(k, hinge(geo.faces, geo.adj, f, g));
+    return geo.hinges.get(k);
+  };
+  /** The parts of free strokes that touch face f, in f's mm frame (neighbours folded flat onto f). */
+  function freePieces(f, strokes) {
+    const out = [];
+    for (const s of strokes) {
+      if (!s.pts.length) continue;
+      const w = s.w * (geo.frames[s.pts[0][0]]?.R || 1);
+      let run = [], prev = null, on = false;
+      // Keep only runs that actually reach f (neighbours' bits just over the edge are trimmed anyway).
+      const flush = () => { if (run.length && on) out.push({ tool: s.tool, w, pts: run }); run = []; on = false; };
+      for (const [g, x, y] of s.pts) {
+        const fr = geo.frames[g];
+        if (!fr) { flush(); prev = null; continue; }
+        // Moving between two other faces: they fold onto f about different edges, so break the line.
+        if (prev != null && g !== prev && g !== f && prev !== f) flush();
+        const q = [fr.c[0] + x * fr.R, fr.c[1] + y * fr.R];
+        if (g === f) { run.push(q); on = true; }
+        else { const H = hingeOf(f, g); if (H) run.push(apply2(H, q)); else flush(); }
+        prev = g;
+      }
+      flush();
+    }
+    return out;
+  }
+  const isFree = (x) => !!x.free;
 
   // ------------------------------------------------------------ render ----
   // View of one face in a canvas: face mm -> pixels (y up).
@@ -148,7 +180,6 @@ export function createDrawPage(ctx) {
         const [cx, cy] = clipTo ? toPx(geo.frames[fi].c) : [g.canvas.width / dpr / 2, g.canvas.height / dpr - 14];
         g.save(); g.fillStyle = 'rgba(0,0,0,.45)'; g.font = `600 ${clipTo ? 11 : 14}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillText('Blank', cx, cy + (clipTo ? 4 : 0)); g.restore();
       }
-      return;
     }
     // Drawing: faint everywhere, solid where it will be engraved (inside the margin).
     const layer = scratch(g.canvas.width, g.canvas.height);
@@ -156,7 +187,16 @@ export function createDrawPage(ctx) {
     lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, layer.width, layer.height);
     const M = compose({ a: dpr, b: 0, c: 0, d: dpr, e: 0, f: 0 }, compose(P, fwd(fi)));
     const strokes = st.stroke && big ? [...d.strokes, ...st.stroke.list] : d.strokes;
-    strokesInto(lg, M, strokes, s.ink);
+    if (!t.off) strokesInto(lg, M, strokes.filter((x) => !isFree(x)), s.ink);
+    const own = freePieces(fi, strokes.filter(isFree));
+    if (own.length) {
+      // Own layer, so a free eraser only rubs out free strokes (and vice versa), as on the die.
+      const fl = scratch(g.canvas.width, g.canvas.height, 'free');
+      const fg = fl.getContext('2d');
+      fg.setTransform(1, 0, 0, 1, 0, 0); fg.clearRect(0, 0, fl.width, fl.height);
+      strokesInto(fg, compose({ a: dpr, b: 0, c: 0, d: dpr, e: 0, f: 0 }, P), own, s.ink);
+      lg.save(); lg.setTransform(1, 0, 0, 1, 0, 0); lg.globalCompositeOperation = 'source-over'; lg.drawImage(fl, 0, 0); lg.restore();
+    }
     // Show the space kept around the numbers (the die leaves it uncut).
     const clear = Math.max(0, d.clear ?? 0.4);
     if (clear > 0 && geo.glyphs[fi].length) {
@@ -264,10 +304,10 @@ export function createDrawPage(ctx) {
   }
 
   const scratchCache = new Map();
-  function scratch(w, h) {
-    const k = `${w}x${h}`;
+  function scratch(w, h, tag = '') {
+    const k = `${w}x${h}${tag}`;
     let c = scratchCache.get(k);
-    if (!c) { c = document.createElement('canvas'); c.width = w; c.height = h; scratchCache.set(k, c); if (scratchCache.size > 4) scratchCache.delete(scratchCache.keys().next().value); }
+    if (!c) { c = document.createElement('canvas'); c.width = w; c.height = h; scratchCache.set(k, c); if (scratchCache.size > 6) scratchCache.delete(scratchCache.keys().next().value); }
     return c;
   }
   const hexA = (hex, a) => {
@@ -336,9 +376,17 @@ export function createDrawPage(ctx) {
     const hit = view.faceAt(pxOf(e));
     if (hit == null) return;
     if (hit !== st.sel) { st.sel = hit; renderPanel(); renderStrip(); }
-    if (ft(st.sel).off) { drawBig(); return; }
+    if (ft(st.sel).off && st.where !== 'here') { drawBig(); return; }
     ensureDraft();
     canvas.setPointerCapture(e.pointerId);
+    if (st.where === 'here') {
+      const px = pxOf(e);
+      const tool = st.tool === 'erase' ? 'erase' : 'pen';
+      st.stroke = { id: e.pointerId, free: true, line: st.tool === 'line', startPx: px, lastPx: px,
+        list: [{ tool, free: 1, w: st.width / geo.frames[hit].R, pts: [freePt(hit, px)] }] };
+      drawBig();
+      return;
+    }
     const p = toShared(e);
     const w = st.width / geo.frames[st.sel].R;
     const main = { tool: st.tool === 'erase' ? 'erase' : 'pen', w, pts: [p] };
@@ -347,8 +395,36 @@ export function createDrawPage(ctx) {
     st.stroke = { id: e.pointerId, start: p, list, line: st.tool === 'line' };
     drawBig();
   });
+  // Pointer -> [face, x, y] on whatever face is under it (the selected face in One Face view).
+  function freePt(fi, px) {
+    const mm = apply2(invert(view.P(fi)), px);
+    const fr = geo.frames[fi];
+    return [fi, (mm[0] - fr.c[0]) / fr.R, (mm[1] - fr.c[1]) / fr.R];
+  }
+  const freeAt = (px) => { const fi = view.faceAt(px); return fi == null || !geo.frames[fi] ? null : freePt(fi, px); };
+  /** Points every ~2 px from a to b (b included), skipping gaps between faces. */
+  function freeAlong(a, b, withStart) {
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
+    const out = [];
+    for (let i = withStart ? 0 : 1; i <= n; i++) {
+      const q = freeAt([a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n]);
+      if (q) out.push(q);
+    }
+    return out;
+  }
   canvas.addEventListener('pointermove', (e) => {
     if (!st.stroke || st.stroke.id !== e.pointerId) return;
+    if (st.stroke.free) {
+      const px = pxOf(e), S = st.stroke, main = S.list[0];
+      if (S.line) main.pts = freeAlong(S.startPx, px, true);
+      else {
+        if (Math.hypot(px[0] - S.lastPx[0], px[1] - S.lastPx[1]) < 1.5) return;
+        main.pts.push(...freeAlong(S.lastPx, px, false));
+        S.lastPx = px;
+      }
+      drawBig();
+      return;
+    }
     const p = toShared(e);
     const [main, mir] = st.stroke.list;
     if (st.stroke.line) {
@@ -367,7 +443,11 @@ export function createDrawPage(ctx) {
     if (!st.stroke || st.stroke.id !== e.pointerId) return;
     const d = ensureDraft();
     const round = (p) => [Math.round(p[0] * 1e4) / 1e4, Math.round(p[1] * 1e4) / 1e4];
-    for (const s of st.stroke.list) d.strokes.push({ tool: s.tool, w: Math.round(s.w * 1e4) / 1e4, pts: s.pts.map(round), ...(s.mirrorOf ? { m: 1 } : {}) });
+    const roundF = ([f, x, y]) => [f, Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];
+    if (st.stroke.free) {
+      const m = st.stroke.list[0];
+      if (m.pts.length) d.strokes.push({ tool: m.tool, free: 1, w: Math.round(m.w * 1e4) / 1e4, pts: m.pts.map(roundF) });
+    } else for (const s of st.stroke.list) d.strokes.push({ tool: s.tool, w: Math.round(s.w * 1e4) / 1e4, pts: s.pts.map(round), ...(s.mirrorOf ? { m: 1 } : {}) });
     st.stroke = null;
     ctx.commit();
     renderAll();
@@ -383,7 +463,7 @@ export function createDrawPage(ctx) {
     p.innerHTML = '';
     const d = draft() || { strokes: [], faces: {}, clear: 0.4, margin: 0.6 };
     const applied = drawing();
-    const hasApplied = !!applied?.contours?.length;
+    const hasApplied = drawingHas(applied);
 
     const intro = document.createElement('div');
     intro.className = 'draw-intro';
@@ -404,7 +484,9 @@ export function createDrawPage(ctx) {
       ui.seg(st, 'tool', [['pen', 'Pen'], ['line', 'Line'], ['erase', 'Eraser']], { label: 'Tool', onChange: () => {} }),
       ui.num(st, 'width', { label: 'Width', min: 0.3, max: 3, step: 0.05, unit: 'mm', onChange: () => {},
         hint: 'Stroke width on the face you draw on (faces of another size scale with the drawing). Below about 0.4 mm, lines may not survive printing.' }),
-      ui.check(st, 'symmetric', { label: 'Mirror left/right as I draw', onChange: () => {} }),
+      ui.seg(st, 'where', [['all', 'Every face'], ['here', 'Only where I draw']], { label: 'Strokes go on', onChange: () => renderPanel(),
+        hint: 'Every face: what you draw is copied to every numbered face (turned or mirrored per face).\nOnly where I draw: the stroke is engraved just where you put it, and in the Unfolded view it can carry on across edges onto neighbouring faces. Turning or mirroring a face doesn\'t move these strokes.' }),
+      ...(st.where === 'all' ? [ui.check(st, 'symmetric', { label: 'Mirror left/right as I draw', onChange: () => {} })] : []),
     );
     const row = document.createElement('div');
     row.className = 'row-btns';
@@ -537,19 +619,44 @@ export function createDrawPage(ctx) {
     const c = document.createElement('canvas'); c.width = N; c.height = N;
     const g = c.getContext('2d');
     const k = N / (2 * E);
-    strokesInto(g, { a: k, b: 0, c: 0, d: -k, e: E * k, f: E * k }, d.strokes, '#000');
+    strokesInto(g, { a: k, b: 0, c: 0, d: -k, e: E * k, f: E * k }, d.strokes.filter((x) => !isFree(x)), '#000');
     const px = g.getImageData(0, 0, N, N).data;
     const field = new Float32Array(N * N);
     for (let i = 0; i < N * N; i++) field[i] = px[i * 4 + 3] / 255;
     const t = traceField(field, N, N, { threshold: 0.5, smooth: 1, minArea: 6, simplify: 0.3, raw: true });
     return t.contours.map((ring) => ring.map(([x, y]) => [Math.round(((x + 0.5) / k - E) * 1e4) / 1e4, Math.round((E - (y + 0.5) / k) * 1e4) / 1e4]));
   }
+  /** Trace the "only where I draw" strokes face by face: { face: contours relative to that face }. */
+  function traceFree(d) {
+    const strokes = d.strokes.filter(isFree);
+    const out = {};
+    if (!strokes.length) return out;
+    const N = 768;
+    for (const f of geo.drawable) {
+      const pieces = freePieces(f, strokes);
+      if (!pieces.some((x) => x.tool !== 'erase')) continue;
+      const fr = geo.frames[f];
+      const E = fr.ext * fr.R * 1.05;
+      const k = N / (2 * E);
+      const c = document.createElement('canvas'); c.width = N; c.height = N;
+      const g = c.getContext('2d');
+      strokesInto(g, { a: k, b: 0, c: 0, d: -k, e: (E - fr.c[0]) * k, f: (E + fr.c[1]) * k }, pieces, '#000');
+      const px = g.getImageData(0, 0, N, N).data;
+      const field = new Float32Array(N * N);
+      for (let i = 0; i < N * N; i++) field[i] = px[i * 4 + 3] / 255;
+      const t = traceField(field, N, N, { threshold: 0.5, smooth: 1, minArea: 4, simplify: 0.3, raw: true });
+      const rings = t.contours.map((ring) => ring.map(([x, y]) => [Math.round((((x + 0.5) / k - E) / fr.R) * 1e4) / 1e4, Math.round(((E - (y + 0.5) / k) / fr.R) * 1e4) / 1e4]));
+      if (rings.length) out[f] = rings;
+    }
+    return out;
+  }
   function doApply() {
     const d = draft();
     if (!d?.strokes.length || !geo) return;
-    const contours = traceDrawing(d);
-    if (!contours.length) { ctx.status('err', 'Nothing to engrave: the drawing is empty (or all erased).'); return; }
-    ctx.apply({ contours, faces: structuredClone(d.faces || {}), clear: d.clear ?? 0.4, margin: d.margin ?? 0.6, ...(d.depth != null ? { depth: d.depth } : {}), src: draftKey(d) });
+    const contours = d.strokes.some((x) => !isFree(x)) ? traceDrawing(d) : [];
+    const free = traceFree(d);
+    if (!drawingHas({ contours, free })) { ctx.status('err', 'Nothing to engrave: the drawing is empty (or all erased).'); return; }
+    ctx.apply({ contours, ...(Object.keys(free).length ? { free } : {}), faces: structuredClone(d.faces || {}), clear: d.clear ?? 0.4, margin: d.margin ?? 0.6, ...(d.depth != null ? { depth: d.depth } : {}), src: draftKey(d) });
   }
 
   // -------------------------------------------------------------- public ----

@@ -288,7 +288,9 @@ export const drawFaces = (die) => die.faces.map((f, i) => i).filter((i) => !die.
 export const ENGRAVE_WALL = 0.2; // mm of material kept between engravings
 /** Deepest number cut (balance can deepen some faces). */
 const numberDepthMax = (settings) => Math.max(0.05, settings.depth) * (settings.balance ? BALANCE_RANGE[1] : 1);
-const hasDrawing = (settings) => !!settings.drawing?.contours?.length;
+/** Does a drawing have anything to engrave (repeated outlines or per-face strokes)? */
+export const drawingHas = (dr) => !!(dr && (dr.contours?.length || Object.values(dr.free || {}).some((c) => c?.length)));
+const hasDrawing = (settings) => drawingHas(settings.drawing);
 /** Drawing cut depth: its own, or the numbers'. */
 export const drawingDepth = (settings) => Math.max(0.05, settings.drawing?.depth ?? settings.depth);
 /** Deepest cut of anything engraved on a face. */
@@ -634,8 +636,8 @@ export function buildDieMesh(wasm, settings, font) {
     // and/or mirrored as set, clipped to the flat area (inside any border)
     // and, if asked, kept clear of the numbers.
     const dr = settings.drawing;
-    if (dr?.contours?.length) {
-      const base = keep(new CrossSection(dr.contours, 'EvenOdd'));
+    if (drawingHas(dr)) {
+      const base = dr.contours?.length ? keep(new CrossSection(dr.contours, 'EvenOdd')) : null;
       const labelCs = new Map();
       for (const m of marks) {
         if (!m.group) continue; // borders
@@ -645,12 +647,24 @@ export function buildDieMesh(wasm, settings, font) {
       for (const fi of drawFaces(plan.die)) {
         const face = plan.die.faces[fi];
         const ft = dr.faces?.[fi] || {};
-        if (ft.off || !face.flat || face.flat.length < 3) continue;
+        if (!face.flat || face.flat.length < 3) continue;
         const { c, R } = faceDrawFrame(face);
-        let cs = keep(base.scale([R, R]));
-        if (ft.mirror) cs = keep(cs.mirror([1, 0]));
-        if (ft.rot) cs = keep(cs.rotate(ft.rot));
-        cs = keep(cs.translate(c));
+        let cs = null;
+        // The repeated drawing (unless this face is left blank).
+        if (base && !ft.off) {
+          cs = keep(base.scale([R, R]));
+          if (ft.mirror) cs = keep(cs.mirror([1, 0]));
+          if (ft.rot) cs = keep(cs.rotate(ft.rot));
+          cs = keep(cs.translate(c));
+        }
+        // Strokes drawn only on this face (they may continue onto neighbours),
+        // stored relative to the face like the shared drawing but never turned.
+        const own = dr.free?.[fi];
+        if (own?.length) {
+          const fcs = keep(keep(new CrossSection(own, 'EvenOdd')).scale([R, R]).translate(c));
+          cs = cs ? keep(cs.add(fcs)) : fcs;
+        }
+        if (!cs) continue;
         const m = Math.max(drawingFloor(plan, settings, fi), Math.max(0, dr.margin ?? 0.6));
         const area = keep(keep(new CrossSection([face.flat], 'NonZero')).offset(-m, 'Miter', 4));
         cs = keep(cs.intersect(area));

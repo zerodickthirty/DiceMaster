@@ -34,6 +34,7 @@ The **Draw** page (switch at the top of the panel) shows one face of the die, fl
 
 - **Turn** a face's copy by one side of the face (or any angle), **mirror** it, or **leave the face blank**. **Use This on Every Face** copies one face's turn and mirror to all.
 - **Mirror left/right as I draw** makes symmetric designs.
+- **Strokes go on: Only where I draw** engraves a stroke just where you put it instead of copying it. In the Unfolded view these strokes can carry on across edges onto neighbouring faces, like a vine wrapping round the die. They work alongside the copied drawing, aren't affected by a face's turn or mirror, and still go on faces left blank.
 - **Unfolded** (top left of the drawing) lays the whole die out flat, so you can see how the copies sit next to each other. Draw on any face there and every face updates; the face you draw on becomes the selected one.
 - **Drawing depth** (under *On the die*) cuts the drawing deeper or shallower than the numbers, or leave **Same depth as the numbers** ticked. On sharp edges, deeper cuts keep the drawing and the numbers on neighbouring faces a little further from the edge, so the numbers can get slightly smaller.
 

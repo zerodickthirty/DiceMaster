@@ -115,3 +115,15 @@ export function unfold(faces, { aspect = 1.6 } = {}) {
   // Faces the tree couldn't reach (no shared edges) are left out (T = null).
   return { T: best.T, edges: best.edges, bbox: best.bbox, clash: best.clash };
 }
+
+/**
+ * Hinge map between neighbouring faces: takes points in face g's 2D frame to
+ * face f's frame, as if g were folded flat about their shared edge.
+ * adj from faceAdjacency. Returns null when f and g don't share an edge.
+ */
+export function hinge(faces, adj, f, g) {
+  const e = adj[f]?.find((x) => x.j === g);
+  if (!e) return null;
+  const Pf = faces[f].poly, Pg = faces[g].poly;
+  return rigid(Pg[(e.ej + 1) % Pg.length], Pg[e.ej], Pf[e.ei], Pf[(e.ei + 1) % Pf.length]);
+}
