@@ -277,6 +277,40 @@ test('drawing: strokes only where drawn go on just those faces, even blank ones,
   for (const type of ['d4', 'd20']) buildDieMesh(wasm, settingsFor(type, {}, { drawing: { free: { 1: blob, 2: blob } } }), font);
 });
 
+test('picture relief: darker cuts deeper, invert flips it, number on top or replaced, always solid', () => {
+  const W = 40, H = 30;
+  const picOf = (f) => { const g = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) g[y * W + x] = f(x, y); return { name: 't', w: W, h: H, data: Buffer.from(g).toString('base64') }; };
+  const pictures = { black: picOf(() => 0), white: picOf(() => 255), grad: picOf((x) => Math.round((255 * x) / (W - 1))), dots: picOf((x, y) => ((x >> 2) + (y >> 2)) % 2 ? 0 : 255) };
+  const run = (type, relief, extra = {}) => {
+    const s = settingsFor(type, {}, { pictures, faceOverrides: relief ? { 0: { relief } } : {}, ...extra });
+    const r = buildDieMesh(wasm, s, font);
+    assert.equal(r.stats.genus, 0, `${type} ${JSON.stringify(relief)} genus ${r.stats.genus}`);
+    return { vol: r.stats.volume, plan: planLabels(s, font) };
+  };
+  const plain = run('d6', null).vol;
+  const cut = (relief, type = 'd6') => plain - run(type, relief).vol;
+  const black = cut({ id: 'black' }), grad = cut({ id: 'grad' }), white = cut({ id: 'white' });
+  assert.ok(white < 0.01, `white cuts nothing (${white})`);
+  assert.ok(black > grad * 1.6 && grad > 5, `black ${black} > gradient ${grad}`);
+  assert.ok(Math.abs(cut({ id: 'white', invert: true }) - black) < black * 0.02, 'invert: white cuts like black');
+  { const deep = cut({ id: 'black', depth: 1.6 }); assert.ok(deep > black * 1.15, `deeper setting cuts more (${deep} vs ${black})`); }
+  // Replace: the face loses its number; on top: the number stays.
+  assert.equal(run('d6', { id: 'dots', number: 'replace' }).plan.items.length, 5);
+  assert.equal(run('d6', { id: 'dots' }).plan.items.length, 6);
+  // A deep picture only pushes in the numbers next to it, not the face opposite.
+  {
+    const a = run('d6', null).plan, b = run('d6', { id: 'black', depth: 2 }).plan;
+    const n0 = a.die.faces[0].normal;
+    const opp = a.die.faces.findIndex((f) => f.normal[0] * n0[0] + f.normal[1] * n0[1] + f.normal[2] * n0[2] < -0.99);
+    const sc = (p) => p.items.find((it) => it.fi === opp).scale;
+    assert.ok(Math.abs(sc(a) - sc(b)) < 1e-9, `opposite face number unchanged (${sc(a)} vs ${sc(b)})`);
+  }
+  for (const type of ['d4', 'd8', 'd20']) {
+    run(type, { id: 'dots', fit: 'contain', rot: 30, depth: 1.2 });
+    run(type, { id: 'grad', number: 'replace' }, { style: 'emboss' });
+  }
+});
+
 test('unfolded net: every face placed, no overlaps, shared edges line up, nothing mirrored', () => {
   for (const type of Object.keys(DICE)) {
     const die = buildDie(type, { ...DEFAULT_SETTINGS, size: DICE[type].defaultSize, rounding: 0, chamfer: 0 });

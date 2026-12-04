@@ -5,6 +5,7 @@
 import { buildDie, defaultLabels, d4VertexLabels, shrunkSolid, v3 } from './dice.js';
 import { buildLabel, buildGraphicLabel, rotateLabel, needsOrientationMark } from './text.js';
 import { draftedSolid } from './draft.js';
+import { reliefOf, reliefReplacesNumber, reliefPlacement, reliefCutter } from './relief.js';
 import {
   analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub, insetPolygon,
 } from './layout.js';
@@ -63,6 +64,8 @@ export const DEFAULT_SETTINGS = {
   glyphs: {},            // set-wide, per value: { [value]: { text, graphic, mark, scale } }
   setScale: 0,           // when > 0, caps the uniform base height (match a whole set)
   graphics: {},          // { [id]: { name, contours (normalized), aspect } }
+  pictures: {},          // { [id]: { name, w, h, data (base64 grey bytes) } } for picture reliefs
+  reliefRes: 0.2,        // mm between height samples of a picture relief
   core: {                // blank core: the die shrunk to sit inside the numbers
     enabled: false,
     offset: 0.6,         // mm from the backs of the numbers to the core
@@ -293,27 +296,39 @@ export const drawingHas = (dr) => !!(dr && (dr.contours?.length || Object.values
 const hasDrawing = (settings) => drawingHas(settings.drawing);
 /** Drawing cut depth: its own, or the numbers'. */
 export const drawingDepth = (settings) => Math.max(0.05, settings.drawing?.depth ?? settings.depth);
-/** Deepest cut of anything engraved on a face. */
-const engraveDepthMax = (settings) => Math.max(numberDepthMax(settings), hasDrawing(settings) ? drawingDepth(settings) : 0);
+/** Deepest picture relief on this die (0 if none). */
+const reliefDepthMax = (settings) => Math.max(0, ...Object.values(settings.faceOverrides || {}).map((ov) => reliefOf(ov, settings.pictures)?.depth || 0));
 
-function minFaceMargins(die, settings, Dself = numberDepthMax(settings), Dother = engraveDepthMax(settings)) {
+/** Deepest cut on face i (numbers, drawing, its picture relief). */
+const faceEngraveDepth = (settings, i) => Math.max(settings.style === 'emboss' ? 0 : numberDepthMax(settings),
+  hasDrawing(settings) ? drawingDepth(settings) : 0, reliefOf(settings.faceOverrides?.[i], settings.pictures)?.depth || 0);
+
+/**
+ * Dself: how deep this face's cut is; Dother: how deep each neighbour's is.
+ * Either may be a number or a function of the face index.
+ */
+function minFaceMargins(die, settings, Dself = numberDepthMax(settings), Dother = (i) => faceEngraveDepth(settings, i), force = false) {
+  const dS = typeof Dself === 'function' ? Dself : () => Dself;
+  const dO = typeof Dother === 'function' ? Dother : () => Dother;
   const none = die.faces.map(() => 0);
-  if (settings.style === 'emboss') return none;
+  // Raised numbers can't meet anything inside an edge; picture reliefs are always cut (force).
+  if (settings.style === 'emboss' && !force) return none;
   const labelled = (f) => !die.def.labelFaces || die.def.labelFaces(f);
-  return die.faces.map((A) => {
+  return die.faces.map((A, ai) => {
     if (!labelled(A)) return 0;
+    const DA = dS(ai);
     // Each other face's plane as a line in A's 2D frame (g·q < c inside), and
     // how far inside that line any engraving must stay.
     const rules = [];
-    for (const B of die.faces) {
-      if (B === A) continue;
+    die.faces.forEach((B, bi) => {
+      if (B === A) return;
       const g = [v3.dot(B.normal, A.u), v3.dot(B.normal, A.v)];
       const sinA = Math.hypot(g[0], g[1]);
-      if (sinA < 0.05) continue; // (nearly) parallel: never meet
+      if (sinA < 0.05) return; // (nearly) parallel: never meet
       const cosA = -v3.dot(A.normal, B.normal);
       rules.push({ g, sinA, c: v3.dot(B.normal, B.origin) - v3.dot(B.normal, A.origin),
-        x: (Dself * cosA + (labelled(B) ? Dother : 0) + ENGRAVE_WALL) / sinA });
-    }
+        x: (DA * cosA + (labelled(B) ? dO(bi) : 0) + ENGRAVE_WALL) / sinA });
+    });
     // The area labels may use is the flat face shrunk by the margin; find the
     // smallest margin whose area keeps clear of every line.
     const ok = (m) => {
@@ -337,6 +352,7 @@ export function planLabels(settings, font) {
   const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings), chamfer: effectiveChamfer(settings) });
   const minMargin = minFaceMargins(die, settings);
   const drawMinMargin = hasDrawing(settings) ? minFaceMargins(die, settings, drawingDepth(settings)) : minMargin;
+  const reliefMinMargin = reliefDepthMax(settings) > 0 ? minFaceMargins(die, settings, (i) => reliefOf(settings.faceOverrides?.[i], settings.pictures)?.depth || 0, undefined, true) : null;
   // Borders are engraved too: on steep sharp edges they move in just as far
   // as labels must (see minFaceMargins). reachAt = how far in it reaches.
   const baseReach = borderReach(settings);
@@ -385,6 +401,7 @@ export function planLabels(settings, font) {
   const allTexts = resolved.map((r) => r.text);
 
   die.faces.forEach((face, fi) => {
+    if (reliefReplacesNumber(faceOv(fi), settings.pictures)) return; // this face shows its picture instead
     const L = layoutFor(settings, fi);
     const flat = face.flat;
     const centroid = polygonCentroid(flat);
@@ -519,7 +536,7 @@ export function planLabels(settings, font) {
   const contents = resolved.map((r, i) => (multi && !faceOv(i).graphic
     ? { text: plan_texts_for(i) }
     : r.graphic ? { graphic: r.graphic.name } : { text: r.text }));
-  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase, borderInsets, minMargin, drawMinMargin, borderReachAt: die.faces.map((_, fi) => reachAt(fi)) };
+  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase, borderInsets, minMargin, drawMinMargin, reliefMinMargin, borderReachAt: die.faces.map((_, fi) => reachAt(fi)) };
 
   function plan_texts_for(i) { return items.filter((it) => it.fi === i).map((it) => it.inst.text).join(' '); }
 }
@@ -708,6 +725,37 @@ export function buildDieMesh(wasm, settings, font) {
       const all = keep(Manifold.union(solids));
       result = keep(engrave ? body.subtract(all) : body.add(all));
       result = dropSlivers(Manifold, result, keep);
+    }
+    // Picture reliefs: always cut into the face, deeper where the picture is darker.
+    const reliefCuts = [];
+    for (const fi of drawFaces(plan.die)) {
+      const r = reliefOf(settings.faceOverrides?.[fi], settings.pictures);
+      const face = plan.die.faces[fi];
+      if (!r || !face.flat || face.flat.length < 3) continue;
+      const reach = plan.borderReachAt?.[fi] || 0;
+      const m = Math.max(plan.reliefMinMargin?.[fi] || 0, Math.max(0, r.margin), reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0);
+      let areaCs = keep(keep(new CrossSection([face.flat], 'NonZero')).offset(-m, 'Miter', 4));
+      if (r.number === 'behind') {
+        let nums = null;
+        for (const mk of marks) if (mk.group && mk.fi === fi) nums = nums ? keep(nums.add(mk.cs)) : mk.cs;
+        if (nums) areaCs = keep(areaCs.subtract(keep(nums.offset(Math.max(0, r.clear), 'Round', 2, 24))));
+      }
+      if (areaCs.isEmpty()) continue;
+      const area = insetPolygon(face.flat, m);
+      if (!area || area.length < 3) continue;
+      const pic = settings.pictures[r.id];
+      const place = reliefPlacement(area, faceDrawFrame(face).c, pic, r);
+      const box = keep(reliefCutter(wasm, area, pic, r, place, { res: Math.max(0.05, settings.reliefRes || 0.2) }));
+      const prism = keep(keep(Manifold.extrude(areaCs, r.depth + 2)).translate([0, 0, -r.depth - 1]));
+      const cut = keep(box.intersect(prism));
+      if (!cut.isEmpty()) reliefCuts.push(keep(cut.transform(faceMatrix(face))));
+    }
+    if (reliefCuts.length) {
+      result = keep(result.subtract(keep(Manifold.union(reliefCuts))));
+      result = dropSlivers(Manifold, result, keep);
+      if (reliefCuts.length < drawFaces(plan.die).length) {
+        plan.warnings.push(`Pictures on ${reliefCuts.length} face(s) remove material from those faces only, so the die may roll slightly unevenly.`);
+      }
     }
     // Blank core: a separate solid (the numbered die itself stays solid).
     let core = null;

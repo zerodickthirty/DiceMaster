@@ -27,6 +27,16 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 - **Export ▾** holds every download: this die, the whole set, blank cores and a picture.
 - Clicking a face opens its editor beside the 3D view (a sheet along the bottom on phones). **Done** or Esc closes it.
 
+### Picture relief
+Cut a photo or picture into chosen faces with varying depth, like a lithophane: dark areas are cut deepest and white stays at the surface, so paint, ink or side light brings the picture out.
+- Add a picture in the Surface tab's **Picture Relief** section or straight from a face's editor (click a face on the die), then pick which faces show it. Each face can have its own picture, or use **Use on Every Numbered Face**.
+- **Number:** *Number on top* fills the face around the number, leaving a small uncut gap so the number stays readable; *Picture only* shows the picture instead of the number.
+- Per face: depth, contrast, **invert** (light parts deeper, for a backlit lithophane in translucent resin), **Fill face** or **Whole picture**, turn, zoom, space around the number and distance from the edge.
+- **Picture detail** sets the spacing of height samples (0.2 mm by default). Pictures are always cut in, even on embossed dice, and are kept clear of sharp edges like everything else. Only the faces next to a deep picture are affected.
+- Pictures on only some faces remove material from those faces, so the die may roll slightly unevenly; you're warned when that's the case.
+
+![A picture cut into a D6 face around its number](docs/images/picture-relief.png)
+
 ### Draw on the faces
 The **Draw** page (switch at the top of the panel) shows one face of the die, flat. Draw on it with a pen, straight lines or an eraser, and the drawing appears on every numbered face. The strip below shows each face's copy:
 
