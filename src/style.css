@@ -298,3 +298,20 @@ body.page-draw .status { bottom: 112px; }
 .storage-bar > div { height: 100%; background: var(--accent); }
 .storage-bar > div.full { background: #c0392b; }
 .angle-canvas { width: 100%; height: 240px; display: block; border-radius: 8px; background: var(--accent-soft); cursor: grab; }
+.project-bar { position: relative; }
+.history-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0; max-height: 60vh; overflow: auto;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 8px; }
+.history-pop[hidden] { display: none; }
+.history-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 2px 4px 6px; }
+.history-list { list-style: none; margin: 0; padding: 0; }
+.history-list button { width: 100%; display: flex; justify-content: space-between; gap: 10px; text-align: left; border: 0 !important;
+  background: none !important; padding: 6px 8px !important; border-radius: 6px !important; font: inherit; color: var(--text); cursor: pointer; }
+.history-list button:hover { background: var(--accent-soft) !important; }
+.history-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-list button em { font-style: normal; color: var(--muted, #888); font-size: 12px; white-space: nowrap; }
+.history-list button.on { background: var(--accent-soft) !important; font-weight: 600; }
+.history-list button.future { opacity: .5; font-style: italic; }
+.project-bar button.icon { padding: 5px 7px; min-width: 30px; }
+.project-bar { gap: 4px; }
+.project-bar button:not(.link):not(.icon), .project-bar .btn { padding: 5px 8px; }
+.project-bar button.icon { padding: 5px 6px; min-width: 28px; }

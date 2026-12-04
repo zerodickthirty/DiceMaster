@@ -222,7 +222,8 @@ volume** cuts faces with more ink (like "20") a little shallower and faces with 
 ![Balance report](docs/images/balance.png)
 
 ### Undo, share links and pictures
-- **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z.
+- **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. Hover them to see what they'll undo or redo.
+- **History:** the ☰ button lists every change by name (for example *Depth: 0.6 → 1.2* or *D6 #1: Face 6 text*); click one to jump straight back to it. Steps after it stay in the list (greyed) until you make a new change, so you can jump forward again.
 - **Share:** copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link, and pictures go in at a lower resolution (128 px) to keep links short; save a project file to keep them sharp.
 - **Browser storage:** Output › Browser Storage shows how much of the browser's space (about 5 MB) your work uses, and removes pictures and images no die uses.
 - **Colour wheel:** the die, number and core colours open a colour wheel with a brightness slider, a hex box, common dice colours and a link to your system's own picker.

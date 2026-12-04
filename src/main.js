@@ -93,6 +93,96 @@ const save = () => {
 };
 
 // ---------------------------------------------------------------- history --
+/** A short description of what changed between two project snapshots. */
+function describeChange(a, b) {
+  if (!a) return 'Start';
+  const nameOf = (d, list) => { const same = list.filter((x) => x.type === d.type); return `${d.type.toUpperCase()}${same.length > 1 ? ` #${same.indexOf(d) + 1}` : ''}`; };
+  const ids = (s) => s.dice.map((d) => d.id);
+  const added = b.dice.filter((d) => !ids(a).includes(d.id)), removed = a.dice.filter((d) => !ids(b).includes(d.id));
+  if (added.length) return `Added ${added.map((d) => nameOf(d, b.dice)).join(', ')}`;
+  if (removed.length) return `Removed ${removed.map((d) => nameOf(d, a.dice)).join(', ')}`;
+  if (ids(a).join() !== ids(b).join()) return 'Reordered dice';
+  // Flatten to path -> value; long strings (picture data) count as one value.
+  const flat = (o, pre, out, depth = 0) => {
+    if (o && typeof o === 'object' && depth < 6) {
+      const entries = Array.isArray(o) ? o.map((v, i) => [i, v]) : Object.entries(o);
+      if (!entries.length) out[pre] = Array.isArray(o) ? '[]' : '{}';
+      for (const [k, v] of entries) flat(v, pre ? `${pre}.${k}` : String(k), out, depth + 1);
+    } else out[pre] = typeof o === 'string' && o.length > 120 ? `#${o.length}:${o.slice(0, 40)}:${o.slice(-40)}` : (o && typeof o === 'object' ? JSON.stringify(o) : o);
+    return out;
+  };
+  const strip = (s) => { const o = { ...s }; for (const k of [...VIEW_KEYS, ...DIE_KEYS, 'dice']) delete o[k]; return o; };
+  const A = flat(strip(a), '', {}), B = flat(strip(b), '', {});
+  b.dice.forEach((d, i) => { const da = a.dice.find((x) => x.id === d.id); flat(da, `@${i}`, A); flat(d, `@${i}`, B); });
+  let paths = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter((p) => A[p] !== B[p] && !/\.draft(\.|$)/.test(p));
+  // An empty group ({} / []) that gained or lost members is the same change as those members.
+  paths = paths.filter((p) => !paths.some((q) => q !== p && q.startsWith(`${p}.`)));
+  if (!paths.length) return 'Change';
+  const human = (k) => fieldLabels.get(k) || k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()).replace(/\b([A-Z])([a-z])/g, (m, x, y) => (m === k.slice(0, 2) ? m : x.toLowerCase() + y));
+  const fmt = (v) => (v === undefined || v === null ? 'none' : typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v).length > 18 ? '…' : String(v));
+  const topic = (p) => {
+    const seg = p.split('.');
+    let die = '', dieObj = null;
+    if (seg[0].startsWith('@')) { dieObj = b.dice[+seg[0].slice(1)]; die = `${nameOf(dieObj, b.dice)}: `; seg.shift(); }
+    const [k, k2, k3] = seg;
+    const faceName = (fi) => `face ${(dieObj && results.get(dieObj.id)?.faceNames?.[+fi]) ?? +fi + 1}`;
+    let t;
+    if (k === 'faceOverrides' && k2 != null) t = k3 === 'relief' ? `${faceName(k2)} picture` : k3 === 'graphic' ? `${faceName(k2)} image` : k3 && !['text'].includes(k3) ? `${faceName(k2)} ${human(k3).toLowerCase()}` : `${faceName(k2)} text`;
+    else if (k === 'projection') t = 'Projected picture';
+    else if (k === 'drawing') t = 'Drawing';
+    else if (k === 'pictures') t = 'Pictures';
+    else if (k === 'graphics') t = 'Images';
+    else if (k === 'glyphs') t = 'Glyphs';
+    else if (k === 'labels') t = 'Face labels';
+    else if (k === 'overrides' && k2) t = `${human(k2)} (this die)`;
+    else if (k === 'layout' && k2) t = human(k2);
+    else t = human(k);
+    return { t: die + t.replace(/^./, (c) => c.toUpperCase()), scalar: seg.length === 1 || (k === 'overrides' || k === 'layout') && seg.length === 2 };
+  };
+  const topics = [...new Map(paths.map((p) => { const x = topic(p); return [x.t, { ...x, p }]; })).values()];
+  const first = topics[0];
+  if (topics.length === 1 && first.scalar && paths.length === 1) return `${first.t}: ${fmt(A[first.p])} → ${fmt(B[first.p])}`;
+  if (topics.length === 2 && !topics[1].t.includes(': ')) return `${first.t}, ${topics[1].t.toLowerCase()}`;
+  return topics.length === 1 ? first.t : `${first.t} + ${topics.length - 1} more`;
+}
+let historyPop = null;
+function renderHistoryList() {
+  if (!historyPop) return;
+  historyPop.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'history-head';
+  head.innerHTML = '<strong>History</strong><span class="muted small">Click a step to go back to it</span>';
+  historyPop.append(head);
+  const list = document.createElement('ol');
+  list.className = 'history-list';
+  const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+  for (let i = history.stack.length - 1; i >= 0; i--) {
+    const e = history.stack[i];
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = i === history.index ? 'on' : i > history.index ? 'future' : '';
+    b.innerHTML = `<span>${escapeHtml(e.label)}</span><em>${i === history.index ? 'now' : ago(e.time)}</em>`;
+    b.onclick = () => history.jump(i);
+    li.append(b);
+    list.append(li);
+  }
+  historyPop.append(list);
+  list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+}
+function toggleHistory(force) {
+  if (!historyPop) {
+    historyPop = document.createElement('div');
+    historyPop.className = 'history-pop';
+    historyPop.hidden = true;
+    document.querySelector('.project-bar').append(historyPop);
+    document.addEventListener('pointerdown', (e) => { if (!historyPop.hidden && !historyPop.contains(e.target) && e.target.id !== 'historyBtn') historyPop.hidden = true; });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') historyPop.hidden = true; });
+  }
+  historyPop.hidden = force != null ? !force : !historyPop.hidden;
+  if (!historyPop.hidden) { history.commit(); renderHistoryList(); }
+}
+
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
@@ -110,26 +200,30 @@ const history = {
     clearTimeout(this.timer);
     const snap = this.snapshot();
     const cur = this.stack[this.index];
-    if (cur && this.key(cur) === this.key(snap)) { this.stack[this.index] = snap; return; } // view-only change
+    if (cur && this.key(cur.snap) === this.key(snap)) { cur.snap = snap; return; } // view-only change
+    let label = 'Change';
+    try { label = describeChange(cur && JSON.parse(cur.snap), JSON.parse(snap)); } catch { /* keep generic */ }
     this.stack.splice(this.index + 1);
-    this.stack.push(snap);
+    this.stack.push({ snap, label, time: Date.now() });
     if (this.stack.length > this.MAX) this.stack.shift();
     this.index = this.stack.length - 1;
     this.updateButtons();
   },
-  reset() { this.stack = [this.snapshot()]; this.index = 0; this.updateButtons(); },
+  reset(label = 'Start') { this.stack = [{ snap: this.snapshot(), label, time: Date.now() }]; this.index = 0; this.updateButtons(); },
   canUndo() { return this.index > 0; },
   canRedo() { return this.index < this.stack.length - 1; },
-  undo() { this.commit(); if (this.canUndo()) this.go(this.index - 1, 'Undone'); },
-  redo() { this.commit(); if (this.canRedo()) this.go(this.index + 1, 'Redone'); },
+  undo() { this.commit(); if (this.canUndo()) this.go(this.index - 1, `Undid "${this.stack[this.index].label}"`); },
+  redo() { this.commit(); if (this.canRedo()) this.go(this.index + 1, `Redid "${this.stack[this.index + 1].label}"`); },
+  jump(i) { this.commit(); if (i !== this.index && i >= 0 && i < this.stack.length) this.go(i, `Went to "${this.stack[i].label}"`); },
   go(i, verb) {
     this.index = i;
-    const snap = JSON.parse(this.stack[i]);
+    const snap = JSON.parse(this.stack[i].snap);
     // Keep the current view (colours, view mode); restore everything else.
     const view = pick(settings, VIEW_KEYS.filter((k) => k !== 'activeDie'));
     this.restoring = true;
     settings = { ...normalize(snap), ...view };
     if (!settings.dice.some((d) => d.id === settings.activeDie)) settings.activeDie = settings.dice[0].id;
+    settings.projection = null;
     Object.assign(settings, pick(settings.dice.find((d) => d.id === settings.activeDie), DIE_KEYS));
     selectedFace = null;
     viewer.setOrder(settings.dice.map((d) => d.id));
@@ -141,12 +235,15 @@ const history = {
     this.restoring = false;
     requestBuild();
     this.updateButtons();
-    setStatus('ok', `${verb} (${this.index} of ${this.stack.length - 1} steps)`);
+    if (drawPage?.active) drawPage.refresh();
+    setStatus('ok', `${verb} (step ${this.index} of ${this.stack.length - 1})`);
   },
   updateButtons() {
-    const u = document.querySelector('#undoBtn'), r = document.querySelector('#redoBtn');
-    if (u) u.disabled = !this.canUndo();
-    if (r) r.disabled = !this.canRedo();
+    const u = document.querySelector('#undoBtn'), r = document.querySelector('#redoBtn'), h = document.querySelector('#historyBtn');
+    if (u) { u.disabled = !this.canUndo(); u.title = this.canUndo() ? `Undo "${this.stack[this.index].label}" (Ctrl+Z)` : 'Undo (Ctrl+Z)'; }
+    if (r) { r.disabled = !this.canRedo(); r.title = this.canRedo() ? `Redo "${this.stack[this.index + 1].label}" (Ctrl+Y)` : 'Redo (Ctrl+Y)'; }
+    if (h) h.disabled = this.stack.length < 2;
+    if (historyPop && !historyPop.hidden) renderHistoryList();
   },
 };
 // Source images (for re-tracing) live apart from settings; they can be big.
@@ -517,7 +614,7 @@ async function openSharedLink() {
     settings.projection = null;
     Object.assign(settings, pick(activeEntry(), DIE_KEYS));
     save();
-    setTimeout(() => { history.reset(); setStatus('ok', `Opened shared set "${settings.projectName}"${missing ? ' (a custom font wasn\'t included in the link, so the default font is used)' : ''}`); }, 0);
+    setTimeout(() => { history.reset('Opened shared set'); setStatus('ok', `Opened shared set "${settings.projectName}"${missing ? ' (a custom font wasn\'t included in the link, so the default font is used)' : ''}`); }, 0);
     return true;
   } catch (err) {
     setTimeout(() => setStatus('err', `Could not open the shared link: ${err.message}`), 0);
@@ -647,6 +744,9 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Generic control builders. Each binds to obj[key] and calls onChange.
+// Control labels by setting key, so undo history can name what changed.
+const fieldLabels = new Map();
+function noteLabel(key, label) { if (label && !fieldLabels.has(key)) fieldLabels.set(key, String(label).replace(/\s*\(.*\)$/, '')); }
 function field(label, input, hint) {
   const wrap = document.createElement('label');
   wrap.className = 'field';
@@ -671,6 +771,7 @@ function scoped(shared, ov, keys = null) {
 }
 
 function num(obj, key, { min, max, step, unit = '', onChange, id, hint, label }) {
+  noteLabel(key, label);
   const box = document.createElement('div');
   box.className = 'num';
   const r = document.createElement('input');
@@ -693,6 +794,7 @@ function num(obj, key, { min, max, step, unit = '', onChange, id, hint, label })
   return keyed(field(label, box, hint), key);
 }
 function select(obj, key, options, { onChange, label, hint }) {
+  noteLabel(key, label);
   const s = document.createElement('select');
   for (const [v, t] of options) {
     const o = document.createElement('option');
@@ -704,6 +806,7 @@ function select(obj, key, options, { onChange, label, hint }) {
   return keyed(field(label, s, hint), key);
 }
 function seg(obj, key, options, { onChange, label, hint }) {
+  noteLabel(key, label);
   const box = document.createElement('div');
   box.className = 'seg';
   for (const [v, t] of options) {
@@ -720,6 +823,7 @@ function seg(obj, key, options, { onChange, label, hint }) {
   return keyed(field(label, box, hint), key);
 }
 function check(obj, key, { onChange, label, hint }) {
+  noteLabel(key, label);
   const c = document.createElement('input');
   c.type = 'checkbox'; c.checked = !!obj[key];
   c.onchange = () => { obj[key] = c.checked; onChange(); };
@@ -2632,6 +2736,7 @@ for (const b of document.querySelectorAll('.page-switch button')) b.onclick = ()
 $('#projectName').oninput = (e) => { settings.projectName = e.target.value; save(); };
 $('#undoBtn').onclick = () => history.undo();
 $('#redoBtn').onclick = () => history.redo();
+$('#historyBtn').onclick = () => toggleHistory();
 document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
