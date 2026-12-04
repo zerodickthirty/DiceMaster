@@ -109,9 +109,31 @@ export class Viewer {
     let col = g.attributes.color;
     if (!col || col.count !== n) { col = new THREE.BufferAttribute(new Float32Array(n * 3), 3); g.setAttribute('color', col); }
     const a = col.array, tl = it.triLabel;
+    const pos = g.attributes.position.array;
+    // Picture reliefs (label 2): shade from body colour at the surface to ink
+    // at the deepest cut, so the picture reads in the preview.
+    let depth = null, maxD = 0;
+    if (tl && it.faces?.length && tl.some((x) => x === 2)) {
+      const planes = it.faces.filter((f) => f.normal && f.origin).map((f) => [...f.normal, f.normal[0] * f.origin[0] + f.normal[1] * f.origin[1] + f.normal[2] * f.origin[2]]);
+      depth = new Float32Array(n);
+      for (let t = 0; t < n / 3; t++) {
+        if (tl[t] !== 2) continue;
+        for (let k = 0; k < 3; k++) {
+          const v = t * 3 + k, x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
+          let d = Infinity;
+          for (const [nx, ny, nz, w] of planes) d = Math.min(d, w - (nx * x + ny * y + nz * z));
+          depth[v] = Math.max(0, d); maxD = Math.max(maxD, depth[v]);
+        }
+      }
+    }
+    const tmp = new THREE.Color();
     for (let t = 0; t < n / 3; t++) {
-      const c = tl && tl[t] ? this.inkColor : this.bodyColor;
-      for (let k = 0; k < 3; k++) { const o = (t * 3 + k) * 3; a[o] = c.r; a[o + 1] = c.g; a[o + 2] = c.b; }
+      const lab = tl ? tl[t] : 0;
+      for (let k = 0; k < 3; k++) {
+        let c = lab ? this.inkColor : this.bodyColor;
+        if (lab === 2 && depth) c = tmp.copy(this.bodyColor).lerp(this.inkColor, Math.min(1, depth[t * 3 + k] / Math.max(1e-3, maxD)));
+        const o = (t * 3 + k) * 3; a[o] = c.r; a[o + 1] = c.g; a[o + 2] = c.b;
+      }
     }
     col.needsUpdate = true;
   }
@@ -460,8 +482,17 @@ export class Viewer {
     const n = new THREE.Vector3(...f.normal);
     const u = new THREE.Vector3(...f.u);
     const up = new THREE.Vector3().crossVectors(n, u).normalize(); // face v axis
+    this.lookAlong(f.normal, up.toArray(), f.origin, ms);
+  }
+
+  /** Look at the active die from direction dir (die -> camera), with up as screen-up. */
+  lookAlong(dir, upArr, at = [0, 0, 0], ms = 550) {
+    const it = this.active;
+    if (!it || !it.group.visible) return;
+    const n = new THREE.Vector3(...dir).normalize();
+    const up = new THREE.Vector3(...upArr).normalize();
     const center = it.group.position.clone();
-    const target = new THREE.Vector3(...f.origin).add(center);
+    const target = new THREE.Vector3(...at).add(center);
     const fov = (this.camera.fov * Math.PI) / 180;
     const fitR = it.radius / Math.sin(fov / 2) / Math.min(1, this.camera.aspect);
     const dist = fitR * 1.05;

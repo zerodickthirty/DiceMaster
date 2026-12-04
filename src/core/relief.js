@@ -168,3 +168,71 @@ export function reliefCutter(wasm, area, pic, r, place, { res = 0.2, top = 0.3 }
   }
   return new Manifold(new Mesh({ numProp: 3, vertProperties: vp, triVerts: tris }));
 }
+
+// ---------------------------------------------------------- projection --
+/**
+ * Projected picture: one picture cast across several faces along a viewing
+ * direction, so it lines up when the die is seen from that angle (like a
+ * pavement drawing). Stored per die as settings.projection:
+ *   { id, faces: [fi...], turn, tilt (degrees, aim nudges from the faces' mean
+ *     direction), rot, zoom, ox, oy (fraction of the picture), depth, invert,
+ *     contrast, soften, number, clear, margin }
+ * A face with its own picture keeps that instead.
+ */
+export const PROJECTION_DEFAULTS = { ...RELIEF_DEFAULTS, faces: [], turn: 0, tilt: 0 };
+export function projectionOf(settings) {
+  const p = settings?.projection;
+  if (!p?.id || !settings.pictures?.[p.id]?.data || !p.faces?.length) return null;
+  return { ...PROJECTION_DEFAULTS, ...p };
+}
+/** The relief that applies to face fi: its own picture, else the projection's. */
+export function faceRelief(settings, fi) {
+  const own = reliefOf(settings?.faceOverrides?.[fi], settings?.pictures);
+  if (own) return own;
+  const p = projectionOf(settings);
+  return p && p.faces.includes(fi) ? { ...p, projected: true } : null;
+}
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); };
+const rotAbout = (v, k, ang) => { // Rodrigues
+  const c = Math.cos(ang), s = Math.sin(ang), kv = cross(k, v), kd = dot(k, v);
+  return [0, 1, 2].map((i) => v[i] * c + kv[i] * s + k[i] * kd * (1 - c));
+};
+const to3 = (f, [x, y]) => [0, 1, 2].map((i) => f.origin[i] + x * f.u[i] + y * f.v[i]);
+
+/**
+ * Viewing frame for a projection over die faces [{origin,u,v,normal,flat}]:
+ * dir (from the die towards the viewer), right/up across the picture, and the
+ * picture's half size hw/hh (mm) and centre, so it covers every chosen face.
+ */
+export function projectionFrame(faces, p, pic) {
+  const chosen = p.faces.filter((fi) => faces[fi]?.flat?.length >= 3);
+  if (!chosen.length) return null;
+  let d0 = norm(chosen.reduce((s, fi) => s.map((x, i) => x + faces[fi].normal[i]), [0, 0, 0]));
+  if (!Math.hypot(...d0)) d0 = faces[chosen[0]].normal;
+  // "Up" on screen: the world's +Z where possible, so the aim feels natural.
+  const world = Math.abs(d0[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
+  const right0 = norm(cross(world, d0)), up0 = cross(d0, right0);
+  const turn = ((p.turn || 0) * Math.PI) / 180, tilt = ((p.tilt || 0) * Math.PI) / 180;
+  const right1 = rotAbout(right0, up0, turn);
+  const dir = norm(rotAbout(rotAbout(d0, up0, turn), right1, tilt));
+  let up = norm(cross(dir, right1)), right = norm(cross(up, dir));
+  const a = ((p.rot || 0) * Math.PI) / 180;
+  [right, up] = [right.map((x, i) => x * Math.cos(a) + up[i] * Math.sin(a)), up.map((x, i) => -right[i] * Math.sin(a) + x * Math.cos(a))];
+  const aspect = pic.w / pic.h;
+  let need = 0, cx = 0, cy = 0, n = 0;
+  const pts = chosen.flatMap((fi) => faces[fi].flat.map((q) => to3(faces[fi], q)));
+  for (const q of pts) { cx += dot(q, right); cy += dot(q, up); n++; }
+  cx /= n; cy /= n;
+  for (const q of pts) need = Math.max(need, Math.abs(dot(q, right) - cx) / aspect, Math.abs(dot(q, up) - cy));
+  const hh = need / Math.max(0.05, p.zoom || 1), hw = hh * aspect;
+  return { dir, right, up, hw, hh, cx: cx + (p.ox || 0) * hw * 2, cy: cy + (p.oy || 0) * hh * 2, chosen };
+}
+/** Placement (as reliefPlacement returns) of the projection on one face. */
+export function projectionPlacement(face, F) {
+  return { hw: F.hw, hh: F.hh, toPic: (q) => { const P = to3(face, q); return [dot(P, F.right) - F.cx, dot(P, F.up) - F.cy]; } };
+}
+/** Is the face turned towards the viewer enough to carry the picture? */
+export const facesViewer = (face, F) => dot(face.normal, F.dir) > 0.08;

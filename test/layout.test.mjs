@@ -9,6 +9,7 @@ import { DICE, buildDie } from '../src/core/dice.js';
 import { draftedSolid } from '../src/core/draft.js';
 import { traceField, ringArea } from '../src/core/trace.js';
 import { unfold, faceAdjacency } from '../src/core/net.js';
+import { projectionFrame, projectionPlacement, PROJECTION_DEFAULTS } from '../src/core/relief.js';
 import * as localFonts from '../src/localfonts.js';
 
 const buf = readFileSync(new URL('../node_modules/@fontsource/roboto-condensed/files/roboto-condensed-latin-700-normal.woff', import.meta.url));
@@ -309,6 +310,57 @@ test('picture relief: darker cuts deeper, invert flips it, number on top or repl
     run(type, { id: 'dots', fit: 'contain', rot: 30, depth: 1.2 });
     run(type, { id: 'grad', number: 'replace' }, { style: 'emboss' });
   }
+});
+
+test('projected picture: one picture across chosen faces, seamless at edges, not mirrored, skips faces turned away', () => {
+  const W = 40, H = 30;
+  const picOf = (f) => { const g = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) g[y * W + x] = f(x, y); return { name: 't', w: W, h: H, data: Buffer.from(g).toString('base64') }; };
+  const pictures = { black: picOf(() => 0), grad: picOf((x) => Math.round((255 * x) / (W - 1))) };
+  const die = buildDie('d6', { ...DEFAULT_SETTINGS, size: DICE.d6.defaultSize, rounding: 0, chamfer: 0 });
+  // Three faces meeting at a corner.
+  const dotv = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const corner = [1, 1, 1].map((x) => x / Math.sqrt(3));
+  const trio = die.faces.map((f, i) => i).filter((i) => dotv(die.faces[i].normal, corner) > 0.5);
+  assert.equal(trio.length, 3);
+  const run = (extra) => {
+    const s = settingsFor('d6', {}, { pictures, ...extra });
+    const r = buildDieMesh(wasm, s, font);
+    assert.equal(r.stats.genus, 0);
+    return { vol: r.stats.volume, warnings: r.plan.warnings };
+  };
+  const plain = run({}).vol;
+  const one = plain - run({ faceOverrides: { [trio[0]]: { relief: { id: 'black' } } } }).vol;
+  const three = plain - run({ projection: { id: 'black', faces: trio } }).vol;
+  assert.ok(three > one * 2.2 && three < one * 3.3, `three faces cut (${three} vs one ${one})`);
+  // Seamless: a point on an edge two chosen faces share lands on the same picture spot from both.
+  const F = projectionFrame(die.faces, { ...PROJECTION_DEFAULTS, faces: trio }, pictures.grad);
+  const fa = die.faces[trio[0]], fb = die.faces[trio[1]];
+  const to2 = (f, P) => { const d = [0, 1, 2].map((i) => P[i] - f.origin[i]); return [dotv(d, f.u), dotv(d, f.v)]; };
+  const v3 = (f, [x, y]) => [0, 1, 2].map((i) => f.origin[i] + x * f.u[i] + y * f.v[i]);
+  const shared = fa.flat.map((q) => v3(fa, q)).filter((A) => fb.flat.some((q) => { const B = v3(fb, q); return Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]) < 1e-6; }));
+  assert.equal(shared.length, 2, 'two shared corners');
+  const P3 = [0, 1, 2].map((i) => (shared[0][i] + shared[1][i]) / 2);
+  const pa = projectionPlacement(fa, F).toPic(to2(fa, P3)), pb = projectionPlacement(fb, F).toPic(to2(fb, P3));
+  assert.ok(Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < 1e-9, `edge point ${pa} vs ${pb}`);
+  // Seen from the viewing side, the picture isn't mirrored on any chosen face.
+  for (const fi of trio) {
+    const pl = projectionPlacement(die.faces[fi], F);
+    const o = pl.toPic([0, 0]), ex = pl.toPic([1, 0]), ey = pl.toPic([0, 1]);
+    assert.ok((ex[0] - o[0]) * (ey[1] - o[1]) - (ex[1] - o[1]) * (ey[0] - o[0]) > 0, `face ${fi} mirrored`);
+  }
+  // Covers every chosen face (cover fit), and the view looks along the corner.
+  assert.ok(dotv(F.dir, corner) > 0.999);
+  // A face on the far side is skipped, with a warning.
+  const far = die.faces.findIndex((f) => dotv(f.normal, corner) < -0.5);
+  const w = run({ projection: { id: 'black', faces: [...trio, far] } });
+  assert.ok(plain - w.vol < three * 1.02, 'far face not cut');
+  assert.ok(w.warnings.some((x) => /turned away/.test(x)), 'warns about the far face');
+  // A face's own picture wins over the projection.
+  const own = plain - run({ projection: { id: 'black', faces: trio }, faceOverrides: { [trio[0]]: { relief: { id: 'grad' } } } }).vol;
+  assert.ok(own < three * 0.95, `own picture replaces the projection on that face (${own} vs ${three})`);
+  // Aim nudges and other shapes still build solid.
+  run({ projection: { id: 'grad', faces: trio, turn: 20, tilt: -15, rot: 30, zoom: 1.3, number: 'replace' } });
+  for (const type of ['d8', 'd20']) buildDieMesh(wasm, settingsFor(type, {}, { pictures, projection: { id: 'grad', faces: [0, 1, 2, 3] } }), font);
 });
 
 test('unfolded net: every face placed, no overlaps, shared edges line up, nothing mirrored', () => {

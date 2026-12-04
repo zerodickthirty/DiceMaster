@@ -37,6 +37,17 @@ Cut a photo or picture into chosen faces with varying depth, like a lithophane: 
 
 ![The Graphics page in Pictures mode: a picture on a D6 face around its number](docs/images/picture-relief.png)
 
+#### Projected picture (across faces)
+One picture can be spread over several faces so it lines up when the die is seen from one angle, for example a face looking out from the corner of a D6.
+- In **Pictures**, switch to **Across Faces** and choose a picture. It starts on the selected face and the faces around it; click faces (in the strip, the face view or the Unfolded view) to add or remove them.
+- The picture is cast straight along the viewing direction, so each flat face gets the stretched part that lines up from that angle. The direction starts square-on to the middle of the chosen faces; **Aim left/right** and **Aim up/down** swing it.
+- **Seen from the viewing angle** shows the die from that direction with the picture in place; drag the picture there to move it. Turn, zoom, depth, contrast, soften, invert, numbers on top or picture only, and distance from edge work as for single-face pictures.
+- **See It on the Die** turns the 3D view to the viewing angle. In the 3D view, picture cuts are shaded by depth, so you can check the picture before printing.
+- A chosen face that's turned away from the viewing angle is outlined in red and left uncut (you're warned). A face with its own picture keeps that picture. Each die in the set has its own projected picture.
+- Each face still stops short of its edges (more on sharp edges), so there's a thin uncut line along the folds; the picture lines up across it.
+
+![Across Faces: the picture as seen from the viewing angle, and how it's stretched over each face in the Unfolded view](docs/images/projected-picture.png)
+
 ### Draw on the faces
 The **Graphics** page (switch at the top of the panel), in **Drawing** mode, shows one face of the die, flat. Draw on it with a pen, straight lines or an eraser, and the drawing appears on every numbered face. The strip below shows each face's copy:
 
@@ -212,7 +223,8 @@ volume** cuts faces with more ink (like "20") a little shallower and faces with 
 
 ### Undo, share links and pictures
 - **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z.
-- **Share:** copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link.
+- **Share:** copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link, and pictures go in at a lower resolution (128 px) to keep links short; save a project file to keep them sharp.
+- **Browser storage:** Output › Browser Storage shows how much of the browser's space (about 5 MB) your work uses, and removes pictures and images no die uses.
 - **Colour wheel:** the die, number and core colours open a colour wheel with a brightness slider, a hex box, common dice colours and a link to your system's own picker.
 - **Banana for scale:** tick it under Set › Preview to lay an 18 cm banana under the dice in the Whole Set view (and in pictures of the set).
 - **Picture (PNG):** saves the die, or the whole set, without margins or selection marks. You choose 1200, 2400 or 4000 px; a transparent, preview-coloured or white background; and the preview's shape, cropped to the dice, or square. Square pictures of a set arrange the dice in a grid.

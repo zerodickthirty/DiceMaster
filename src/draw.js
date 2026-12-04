@@ -14,7 +14,7 @@ import { faceDrawFrame, drawingHas } from './core/build.js';
 import { insetPolygon } from './core/layout.js';
 import { DICE } from './core/dice.js';
 import { unfold, faceAdjacency, hinge } from './core/net.js';
-import { reliefOf, reliefPlacement, greyFor } from './core/relief.js';
+import { reliefOf, reliefPlacement, greyFor, faceRelief, projectionOf, projectionFrame, projectionPlacement, facesViewer } from './core/relief.js';
 
 const TRACE_PX = 1024;
 
@@ -22,7 +22,7 @@ export function createDrawPage(ctx) {
   // ctx: { panel, stage, ui: { section, num, check, seg, field },
   //        state() -> { type, name, result, drawing, dice:[{id,name}], activeId, color, ink },
   //        commit(), activateDie(id), apply(applied|null), back() }
-  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all', mode: 'draw' };
+  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all', mode: 'draw', pmode: 'face' };
   try { if (localStorage.getItem('dicemaster.drawView') === 'net') st.view = 'net'; } catch {}
   let geo = null; // { faces, frames, drawable, glyphs, names, key }
 
@@ -183,6 +183,7 @@ export function createDrawPage(ctx) {
       }
     }
     paintRelief(g, dpr, fi, P);
+    markProjected(g, fi, P);
     // Drawing: faint everywhere, solid where it will be engraved (inside the margin).
     const layer = scratch(g.canvas.width, g.canvas.height);
     const lg = layer.getContext('2d');
@@ -256,14 +257,28 @@ export function createDrawPage(ctx) {
   }
   function paintRelief(g, dpr, fi, P) {
     const s = ctx.state();
-    const r = reliefOf(s.faceOverrides?.[fi], s.pictures);
+    const r = faceRelief(s, fi);
     if (!r) return;
     const face = geo.faces[fi];
     const m = Math.max(geo.reliefFloor[fi] || 0, Math.max(0, r.margin));
     const area = insetPolygon(face.flat, m);
     if (!area || area.length < 3) return;
     const pic = s.pictures[r.id];
-    const pl = reliefPlacement(area, geo.frames[fi].c, pic, { ...r, R: geo.frames[fi].R });
+    let T;
+    if (r.projected) {
+      const F = projFrame();
+      if (!F || !facesViewer(face, F)) return;
+      // Face mm -> picture pixels is affine (a plane seen straight on); invert it.
+      const tp = projectionPlacement(face, F).toPic;
+      const px = (q) => { const [U, V] = tp(q); return [(U / F.hw + 1) / 2 * pic.w, (1 - V / F.hh) / 2 * pic.h]; };
+      const o = px([0, 0]), ex = px([1, 0]), ey = px([0, 1]);
+      T = invert({ a: ex[0] - o[0], b: ex[1] - o[1], c: ey[0] - o[0], d: ey[1] - o[1], e: o[0], f: o[1] });
+    } else {
+      const pl = reliefPlacement(area, geo.frames[fi].c, pic, { ...r, R: geo.frames[fi].R });
+      // picture pixel (x, y) -> face mm: c + Rot · ((x / w · 2 − 1) · hw, (1 − y / h · 2) · hh)
+      const A = { a: pl.cos * (2 * pl.hw / pic.w), b: pl.sin * (2 * pl.hw / pic.w), c: pl.sin * (2 * pl.hh / pic.h), d: -pl.cos * (2 * pl.hh / pic.h) };
+      T = { ...A, e: pl.c[0] - pl.cos * pl.hw - pl.sin * pl.hh, f: pl.c[1] - pl.sin * pl.hw + pl.cos * pl.hh };
+    }
     const layer = scratch(g.canvas.width, g.canvas.height, 'relief');
     const lg = layer.getContext('2d');
     lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, layer.width, layer.height);
@@ -271,9 +286,6 @@ export function createDrawPage(ctx) {
     lg.save();
     lg.setTransform(dpr, 0, 0, dpr, 0, 0);
     lg.beginPath(); pathOf(lg, area, toPx); lg.clip();
-    // picture pixel (x, y) -> face mm: c + Rot · ((x / w · 2 − 1) · hw, (1 − y / h · 2) · hh)
-    const A = { a: pl.cos * (2 * pl.hw / pic.w), b: pl.sin * (2 * pl.hw / pic.w), c: pl.sin * (2 * pl.hh / pic.h), d: -pl.cos * (2 * pl.hh / pic.h) };
-    const T = { ...A, e: pl.c[0] - pl.cos * pl.hw - pl.sin * pl.hh, f: pl.c[1] - pl.sin * pl.hw + pl.cos * pl.hh };
     const M = compose({ a: dpr, b: 0, c: 0, d: dpr, e: 0, f: 0 }, compose(P, T));
     lg.setTransform(M.a, M.b, M.c, M.d, M.e, M.f);
     lg.imageSmoothingEnabled = true;
@@ -287,6 +299,99 @@ export function createDrawPage(ctx) {
       lg.fill('evenodd'); lg.lineJoin = 'round'; lg.lineWidth = 2 * Math.max(0, r.clear) * k; lg.stroke(); lg.restore();
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(layer, 0, 0); g.restore();
+  }
+
+  const across = () => st.mode === 'picture' && st.pmode === 'across';
+  /** Viewing frame of this die's projected picture (null if none). */
+  function projFrame() {
+    const s = ctx.state();
+    const p = projectionOf(s);
+    return p && geo ? projectionFrame(geo.faces, p, s.pictures[p.id]) : null;
+  }
+  /** Starting faces for a new projection: the selected face and neighbours that face roughly the same way (or a corner). */
+  function suggestFaces() {
+    computeGeo();
+    if (!geo || st.sel == null) return [];
+    const n0 = geo.faces[st.sel].normal;
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const nb = geo.adj[st.sel].map((x) => x.j).filter((j) => geo.drawable.includes(j));
+    const near = nb.filter((j) => dot(geo.faces[j].normal, n0) > 0.2);
+    if (near.length) return [st.sel, ...near].sort((a, b) => a - b);
+    for (const a of nb) for (const b of nb) if (a < b && geo.adj[a].some((x) => x.j === b)) return [st.sel, a, b].sort((x, y) => x - y);
+    return [st.sel];
+  }
+  /** Outline the faces the projection is on (and mark ones turned away). */
+  function markProjected(g, fi, P) {
+    if (!across()) return;
+    const p = projectionOf(ctx.state()) || ctx.state().projection;
+    if (!p?.faces?.includes(fi)) return;
+    const F = projFrame();
+    const away = F && !facesViewer(geo.faces[fi], F);
+    g.save();
+    g.strokeStyle = away ? '#c0392b' : (getComputedStyle(document.body).getPropertyValue('--accent') || '#2a6df4');
+    g.lineWidth = 2; g.setLineDash(away ? [4, 3] : []);
+    g.beginPath(); pathOf(g, geo.faces[fi].flat, toPxOf(P)); g.stroke();
+    if (away) { const c = apply2(P, geo.frames[fi].c); g.fillStyle = '#c0392b'; g.font = '600 11px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText('faces away', c[0], c[1] + 18); }
+    g.restore();
+  }
+
+  /**
+   * The die as seen from the projection's viewing angle (orthographic), with
+   * the picture where it will be cut. Returns a view for dragging.
+   */
+  let angleView = null;
+  function renderAngle(cv) {
+    angleView = null;
+    const S = cv && setup(cv);
+    if (!S || !geo) return;
+    const s = ctx.state();
+    const p = projectionOf(s);
+    const F = projFrame();
+    if (!p || !F) return;
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const to3 = (f, [x, y]) => [0, 1, 2].map((i) => f.origin[i] + x * f.u[i] + y * f.v[i]);
+    const vis = geo.faces.map((f, i) => i).filter((i) => geo.faces[i].poly?.length >= 3 && dot(geo.faces[i].normal, F.dir) > 1e-3);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const i of vis) for (const q of geo.faces[i].poly) { const P = to3(geo.faces[i], q); const X = dot(P, F.right), Y = dot(P, F.up); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+    const k = Math.min(S.w / ((x1 - x0) * 1.12), S.h / ((y1 - y0) * 1.12));
+    // View plane (right, up) mm -> CSS px.
+    const V = { a: k, b: 0, c: 0, d: -k, e: S.w / 2 - ((x0 + x1) / 2) * k, f: S.h / 2 + ((y0 + y1) / 2) * k };
+    // Face mm -> view plane: affine.
+    const faceToView = (f) => { const o = to3(f, [0, 0]), U = to3(f, [1, 0]), W = to3(f, [0, 1]); const pr = (P) => [dot(P, F.right), dot(P, F.up)]; const po = pr(o), pu = pr(U), pw = pr(W); return { a: pu[0] - po[0], b: pu[1] - po[1], c: pw[0] - po[0], d: pw[1] - po[1], e: po[0], f: po[1] }; };
+    const g = S.g;
+    const col = parseInt((s.color || '#e8e4dc').slice(1), 16);
+    const pic = s.pictures[p.id];
+    for (const i of vis) {
+      const f = geo.faces[i];
+      const M = compose(V, faceToView(f));
+      const lit = 0.55 + 0.45 * dot(f.normal, F.dir);
+      g.beginPath(); pathOf(g, f.poly, toPxOf(M));
+      g.fillStyle = `rgb(${((col >> 16) & 255) * lit | 0},${((col >> 8) & 255) * lit | 0},${(col & 255) * lit | 0})`; g.fill();
+      g.strokeStyle = 'rgba(0,0,0,.3)'; g.lineWidth = 1; g.stroke();
+      const r = faceRelief(s, i);
+      if (r?.projected && facesViewer(f, F)) {
+        const area = insetPolygon(f.flat, Math.max(geo.reliefFloor[i] || 0, Math.max(0, r.margin)));
+        if (area?.length >= 3) {
+          g.save();
+          g.beginPath(); pathOf(g, area, toPxOf(M)); g.clip();
+          // Picture pixel -> view plane: straight onto the picture's own plane.
+          const T = { a: 2 * F.hw / pic.w, b: 0, c: 0, d: -2 * F.hh / pic.h, e: F.cx - F.hw, f: F.cy + F.hh };
+          const Q = compose({ a: S.dpr, b: 0, c: 0, d: S.dpr, e: 0, f: 0 }, compose(V, T));
+          g.setTransform(Q.a, Q.b, Q.c, Q.d, Q.e, Q.f);
+          g.drawImage(inkImage(pic, r, s.ink), 0, 0);
+          g.restore();
+        }
+      }
+      if (geo.glyphs[i].length) {
+        g.beginPath(); for (const ring of geo.glyphs[i]) pathOf(g, ring, toPxOf(M));
+        g.fillStyle = hexA(s.ink, r?.projected && r.number === 'replace' ? 0.12 : 0.45); g.fill('evenodd');
+      }
+    }
+    // Picture frame (dashed), to show what's cropped.
+    g.save(); g.setLineDash([4, 4]); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1;
+    const c0 = apply2(V, [F.cx - F.hw, F.cy + F.hh]), c1 = apply2(V, [F.cx + F.hw, F.cy - F.hh]);
+    g.strokeRect(c0[0], c0[1], c1[0] - c0[0], c1[1] - c0[1]); g.restore();
+    angleView = { k, F };
   }
 
   /** One face filling canvas cv. Returns the view (for pointer mapping). */
@@ -435,6 +540,11 @@ export function createDrawPage(ctx) {
     // In the unfolded view, draw on whichever face the pointer is on (it becomes the selected face).
     const hit = view.faceAt(pxOf(e));
     if (hit == null) return;
+    if (across()) {
+      st.sel = hit;
+      if (ctx.state().projection?.id) ctx.pictures.toggleFace(hit); else renderAll();
+      return;
+    }
     if (st.mode === 'picture') {
       if (hit !== st.sel) { st.sel = hit; renderAll(); return; }
       // Drag the selected face's picture to move it.
@@ -697,6 +807,12 @@ export function createDrawPage(ctx) {
   }
   function renderPicturePanel(p) {
     const { ui } = ctx;
+    const ms = document.createElement('div');
+    ms.className = 'draw-intro';
+    ms.append(ui.seg(st, 'pmode', [['face', 'One Face Each'], ['across', 'Across Faces']], { label: '',
+      onChange: () => renderAll(), hint: 'One Face Each: a picture fits a single face.\nAcross Faces: one picture is projected over several faces, so it lines up when the die is seen from one angle (each face stays flat; the picture is stretched to match).' }));
+    p.append(ms);
+    if (st.pmode === 'across') { renderAcrossPanel(p); return; }
     const [dF, bF] = ui.section('Picture on this face');
     if (geo && st.sel != null) ctx.pictures.controls(bF, st.sel);
     else bF.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Waiting for the die to build…' }));
@@ -709,6 +825,49 @@ export function createDrawPage(ctx) {
     bar.append(btn('Back to Design', () => ctx.back(), '', 'link'));
     p.append(bar);
   }
+  function renderAcrossPanel(p) {
+    const { ui } = ctx;
+    const s = ctx.state();
+    const has = !!projectionOf(s) || !!(s.projection?.id && s.pictures[s.projection.id]);
+    if (has) {
+      const [dV, bV] = ui.section('Seen from the viewing angle');
+      const cv = document.createElement('canvas');
+      cv.className = 'angle-canvas';
+      cv.style.touchAction = 'none';
+      bV.append(cv, Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Drag the picture here to move it. Outlined faces carry it.' }));
+      p.append(dV);
+      angleCanvas = cv;
+      let drag = null;
+      cv.addEventListener('pointerdown', (e) => {
+        if (!angleView) return;
+        const pr = ctx.state().projection;
+        cv.setPointerCapture(e.pointerId);
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: pr.ox || 0, oy: pr.oy || 0, F: angleView.F, k: angleView.k };
+      });
+      cv.addEventListener('pointermove', (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        const dx = (e.clientX - drag.x) / drag.k, dy = -(e.clientY - drag.y) / drag.k;
+        const r3 = (v) => Math.round(v * 1000) / 1000;
+        ctx.pictures.moveProjection(r3(drag.ox + dx / (2 * drag.F.hw)), r3(drag.oy + dy / (2 * drag.F.hh)), false);
+        renderAngle(cv); drawBig();
+      });
+      const end = (e) => { if (drag && drag.id === e.pointerId) { drag = null; const pr = ctx.state().projection; ctx.pictures.moveProjection(pr.ox || 0, pr.oy || 0, true); } };
+      cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+      requestAnimationFrame(() => renderAngle(cv));
+    } else angleCanvas = null;
+    const [dP, bP] = ui.section('Projected picture');
+    if (!has) bP.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Choose a picture, then click faces (here or in the Unfolded view) to add or remove them. It starts on the selected face and the faces around it.' }));
+    ctx.pictures.projection(bP);
+    const [dL, bL] = ui.section('Pictures', !has);
+    ctx.pictures.library(bL, st.sel, { projection: true });
+    ctx.pictures.detail(bL);
+    p.append(dP, dL);
+    const bar = document.createElement('div');
+    bar.className = 'actions draw-actions';
+    bar.append(btn('Back to Design', () => ctx.back(), '', 'link'));
+    p.append(bar);
+  }
+  let angleCanvas = null;
   function btn(text, onclick, title = '', cls = '') {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = text; if (title) b.title = title; if (cls) b.className = cls;
@@ -772,6 +931,7 @@ export function createDrawPage(ctx) {
     empty.textContent = geo ? '' : 'Building the die…';
     if (panel) renderPanel();
     drawBig();
+    if (!panel && angleCanvas?.isConnected) renderAngle(angleCanvas);
     renderStrip();
   }
   return {
@@ -782,7 +942,8 @@ export function createDrawPage(ctx) {
       if (opts.soft && ctx.panel.contains(document.activeElement)) opts = { ...opts, panel: false };
       renderAll(opts);
     },
-    openPictures(fi) { st.mode = 'picture'; if (fi != null) st.sel = fi; renderAll(); },
+    openPictures(fi, pmode) { st.mode = 'picture'; if (pmode) st.pmode = pmode; if (fi != null) st.sel = fi; renderAll(); },
+    suggestFaces,
     get active() { return active; },
     // for tests
     _trace() { computeGeo(); return draft() ? traceDrawing(draft()) : []; },

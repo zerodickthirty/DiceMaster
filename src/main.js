@@ -7,7 +7,7 @@ import { toSTL, to3MF, to3MFMulti, stlZip, plateLayout } from './export.js';
 import { toSTEP } from './step.js';
 import { DICE, buildDie } from './core/dice.js';
 import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues, drawingHas } from './core/build.js';
-import { RELIEF_DEFAULTS } from './core/relief.js';
+import { RELIEF_DEFAULTS, PROJECTION_DEFAULTS, projectionOf, projectionFrame } from './core/relief.js';
 import { localFontsSupported, listLocalFonts, loadLocalFont, facesFromFile } from './localfonts.js';
 import { rememberFont, savedFonts, forgetFont } from './fontstore.js';
 import { DEFAULT_TRACE, readAsDataURL, traceImage, drawPreview } from './images.js';
@@ -34,7 +34,7 @@ const BUILTIN_FONTS = [
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
@@ -42,7 +42,7 @@ const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, drawing: null, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {} });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, drawing: null, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {}, projection: null });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
@@ -312,6 +312,7 @@ function activateDie(id, faceIdx = null) {
   if (id === settings.activeDie) { selectFace(faceIdx); return; }
   syncActive();
   settings.activeDie = id;
+  settings.projection = null;
   Object.assign(settings, pick(activeEntry(), DIE_KEYS));
   const r = results.get(id);
   lastResult = r || null; lastTexts = r?.texts || []; lastContents = r?.contents || []; lastFaceNames = r?.faceNames || []; lastRoundingMax = r?.roundingMax ?? null;
@@ -448,6 +449,7 @@ async function shareLink() {
   const usedPics = new Set();
   const scanPics = (fo) => { for (const o of Object.values(fo || {})) if (o?.relief?.id) usedPics.add(o.relief.id); };
   scanPics(snap.faceOverrides); snap.dice.forEach((d) => scanPics(d.faceOverrides));
+  for (const p of [snap.projection, ...snap.dice.map((d) => d.projection)]) if (p?.id) usedPics.add(p.id);
   // Links carry a smaller copy of each picture; project files keep full quality.
   snap.pictures = Object.fromEntries(Object.entries(snap.pictures || {}).filter(([id]) => usedPics.has(id)).map(([id, pic]) => [id, shrinkPicture(pic, SHARE_PICTURE_PX)]));
   const json = JSON.stringify({ app: 'DiceMaster', v: 1, settings: snap });
@@ -512,6 +514,7 @@ async function openSharedLink() {
       const k = d.overrides?.fontKey;
       if (k && !BUILTIN_FONTS.some((f) => f.key === k) && !fontBuffers.has(k) && !k.startsWith('local:')) { delete d.overrides.fontKey; missing = true; }
     }
+    settings.projection = null;
     Object.assign(settings, pick(activeEntry(), DIE_KEYS));
     save();
     setTimeout(() => { history.reset(); setStatus('ok', `Opened shared set "${settings.projectName}"${missing ? ' (a custom font wasn\'t included in the link, so the default font is used)' : ''}`); }, 0);
@@ -1833,12 +1836,15 @@ async function loadPicture(file) {
     return { name: file.name.replace(/\.[^.]+$/, ''), w, h, data: btoa(bin) };
   } finally { URL.revokeObjectURL(url); }
 }
-async function importPictureFile(file, faceIndex = selectedFace) {
+async function importPictureFile(file, faceIndex = selectedFace, target = 'face') {
   try {
     const pic = await loadPicture(file);
     const id = `pic${Date.now().toString(36)}`;
     settings.pictures[id] = pic;
-    if (faceIndex != null) {
+    if (target === 'projection') {
+      settings.projection = { ...(settings.projection || {}), id, faces: settings.projection?.faces?.length ? settings.projection.faces : drawPage.suggestFaces() };
+      faceIndex = null;
+    } else if (faceIndex != null) {
       settings.faceOverrides[faceIndex] = { ...(settings.faceOverrides[faceIndex] || {}), relief: { id } };
     }
     openState.set('Picture Relief', true);
@@ -1878,7 +1884,7 @@ function unusedArt() {
   syncActive();
   const pics = new Set(), gfx = new Set();
   const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'graphic' && typeof v === 'string') gfx.add(v); else if (k === 'relief' && v?.id) pics.add(v.id); else scan(v); } };
-  settings.dice.forEach((d) => scan(d.faceOverrides)); scan(settings.glyphs);
+  settings.dice.forEach((d) => { scan(d.faceOverrides); if (d.projection?.id) pics.add(d.projection.id); }); scan(settings.glyphs);
   return { pictures: Object.keys(settings.pictures || {}).filter((id) => !pics.has(id)), graphics: Object.keys(settings.graphics || {}).filter((id) => !gfx.has(id)) };
 }
 function renderStorage(body) {
@@ -1918,16 +1924,17 @@ function afterPictureChange(structural = false) {
   else if (structural) { buildPanel(); renderFaceEditor(); }
 }
 /** Picture library. fi: the face "Use on" puts a picture on (null: none chosen). */
-function renderPictures(body, fi = null) {
+function renderPictures(body, fi = null, { projection = false } = {}) {
   body.innerHTML = '';
   const hint = document.createElement('p');
   hint.className = 'muted small';
   hint.textContent = 'Photos and drawings with clear contrast work best. Dark areas are cut deepest.';
-  body.append(pictureUpload((f) => importPictureFile(f, fi), 'Add picture (PNG, JPG)'), hint);
+  body.append(pictureUpload((f) => importPictureFile(f, fi, projection ? 'projection' : 'face'), 'Add picture (PNG, JPG)'), hint);
   for (const [id, pic] of Object.entries(settings.pictures || {})) {
     const card = document.createElement('div');
     card.className = 'img-card pic-card';
     const usedOn = Object.entries(settings.faceOverrides).filter(([, o]) => o.relief?.id === id).map(([f]) => lastFaceNames[+f] ?? +f + 1);
+    if (settings.projection?.id === id) usedOn.push(`${(settings.projection.faces || []).map((f) => lastFaceNames[f] ?? f + 1).join('+')} (projected)`);
     const head = document.createElement('div');
     head.className = 'face-head';
     head.innerHTML = `<strong>${escapeHtml(pic.name)}</strong><span class="muted small">${pic.w}×${pic.h}${usedOn.length ? ` · ${settings.type.toUpperCase()} face ${usedOn.join(', ')}` : ' · not on this die'}</span>`;
@@ -1935,15 +1942,21 @@ function renderPictures(body, fi = null) {
     row.className = 'row';
     const put = document.createElement('button');
     put.type = 'button'; put.className = 'link';
-    put.textContent = fi != null ? `Use on ${faceLabel(fi)}` : 'Pick a face to use it';
-    put.disabled = fi == null;
-    put.onclick = () => { settings.faceOverrides[fi] = { ...(settings.faceOverrides[fi] || {}), relief: { ...(settings.faceOverrides[fi]?.relief || {}), id } }; afterPictureChange(true); };
+    put.textContent = projection ? 'Project Across Faces' : fi != null ? `Use on ${faceLabel(fi)}` : 'Pick a face to use it';
+    put.disabled = !projection && fi == null;
+    put.onclick = () => {
+      if (projection) {
+        settings.projection = { ...(settings.projection || {}), id, faces: settings.projection?.faces?.length ? settings.projection.faces : drawPage.suggestFaces() };
+        afterPictureChange(true); return;
+      } settings.faceOverrides[fi] = { ...(settings.faceOverrides[fi] || {}), relief: { ...(settings.faceOverrides[fi]?.relief || {}), id } }; afterPictureChange(true); };
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'link danger'; del.textContent = 'Remove';
     del.onclick = () => {
       delete settings.pictures[id];
       const strip = (fo) => { for (const o of Object.values(fo || {})) if (o.relief?.id === id) delete o.relief; };
       strip(settings.faceOverrides); settings.dice.forEach((d) => strip(d.faceOverrides));
+      if (settings.projection?.id === id) settings.projection = null;
+      settings.dice.forEach((d) => { if (d.projection?.id === id) d.projection = null; });
       afterPictureChange(true);
     };
     row.append(put, del);
@@ -2029,6 +2042,72 @@ function renderReliefControls(el, fi) {
     box.append(all);
   }
   el.append(box);
+}
+/** Projected picture controls (one picture across several faces of this die). */
+function renderProjectionControls(el) {
+  const pics = settings.pictures || {};
+  const ids = Object.keys(pics);
+  const cur = settings.projection || null;
+  const has = !!(cur?.id && pics[cur.id]);
+  const set = (patch, structural = false) => {
+    const next = { ...(settings.projection || {}), ...patch };
+    for (const [k, v] of Object.entries(next)) if (k !== 'id' && k !== 'faces' && v === PROJECTION_DEFAULTS[k]) delete next[k];
+    settings.projection = next;
+    afterPictureChange(structural);
+  };
+  const pick = { id: has ? cur.id : '' };
+  el.append(select(pick, 'id', [['', 'None'], ...ids.map((id) => [id, pics[id].name])], {
+    label: 'Picture', onChange: () => {
+      if (!pick.id) { settings.projection = null; afterPictureChange(true); return; }
+      // Start on the selected face and its neighbours that face the same way.
+      set({ id: pick.id, faces: cur?.faces?.length ? cur.faces : drawPage.suggestFaces() }, true);
+    },
+  }));
+  if (!ids.length) el.append(pictureUpload((f) => importPictureFile(f, null, 'projection'), 'Add a picture (PNG, JPG)'));
+  if (!has) return;
+  const T = { ...PROJECTION_DEFAULTS, ...cur };
+  const names = (T.faces || []).map((f) => lastFaceNames[f] ?? f + 1);
+  const info = document.createElement('p');
+  info.className = 'muted small';
+  info.innerHTML = names.length ? `On faces <b>${names.map(escapeHtml).join(', ')}</b>. Click a face to add or remove it.` : 'Click faces to put the picture on them.';
+  el.append(info);
+  el.append(
+    num(T, 'turn', { label: 'Aim left/right', min: -60, max: 60, step: 1, unit: '°', onChange: () => set({ turn: T.turn }),
+      hint: 'The picture lines up when you look at the die from this direction. It starts looking straight at the middle of the chosen faces; swing it left or right here.' }),
+    num(T, 'tilt', { label: 'Aim up/down', min: -60, max: 60, step: 1, unit: '°', onChange: () => set({ tilt: T.tilt }) }),
+    num(T, 'rot', { label: 'Turn picture', min: -180, max: 180, step: 1, unit: '°', onChange: () => set({ rot: T.rot }) }),
+    num(T, 'zoom', { label: 'Zoom', min: 0.5, max: 4, step: 0.05, unit: '×', onChange: () => set({ zoom: T.zoom }),
+      hint: 'Drag the picture in the "Seen from the viewing angle" preview to move it.' }),
+    ...((T.ox || T.oy) ? [Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Reset Position', onclick: () => { const n = { ...settings.projection }; delete n.ox; delete n.oy; settings.projection = n; afterPictureChange(true); } })] : []),
+    num(T, 'depth', { label: 'Depth', min: 0.2, max: 2.5, step: 0.05, unit: 'mm', onChange: () => set({ depth: T.depth }) }),
+    num(T, 'contrast', { label: 'Contrast', min: 0.5, max: 3, step: 0.05, unit: '×', onChange: () => set({ contrast: T.contrast }) }),
+    num(T, 'soften', { label: 'Soften', min: 0, max: 8, step: 1, unit: 'px', onChange: () => set({ soften: T.soften }) }),
+    check(T, 'invert', { label: 'Light parts deeper (invert)', onChange: () => set({ invert: T.invert }) }),
+    seg(T, 'number', [['behind', 'Numbers on top'], ['replace', 'Picture only']], { label: 'Numbers', onChange: () => set({ number: T.number }, true),
+      hint: 'Numbers on top: the faces keep their numbers with a small uncut gap around them.\nPicture only: the chosen faces show just the picture.' }),
+    ...(T.number === 'behind' ? [num(T, 'clear', { label: 'Space around numbers', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: () => set({ clear: T.clear }) })] : []),
+    num(T, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: () => set({ margin: T.margin }),
+      hint: 'Each face stops this far from its edges (more on sharp edges, so cuts on neighbouring faces don\'t meet inside the edge). The picture still lines up across the gap.' }),
+  );
+  const see = document.createElement('button');
+  see.type = 'button'; see.textContent = 'See It on the Die';
+  see.title = 'Go to the Design page and turn the 3D view to the viewing angle';
+  see.onclick = () => viewFromProjection();
+  el.append(see);
+  const off = document.createElement('button');
+  off.type = 'button'; off.className = 'link danger'; off.textContent = 'Remove Projected Picture';
+  off.onclick = () => { settings.projection = null; afterPictureChange(true); };
+  el.append(off);
+}
+/** Show the 3D die from the projected picture's viewing angle. */
+function viewFromProjection() {
+  const p = projectionOf(settings);
+  const faces = (results.get(settings.activeDie) || lastResult)?.faces;
+  const F = p && faces ? projectionFrame(faces, p, settings.pictures[p.id]) : null;
+  if (!F) return;
+  setPage('design');
+  if (settings.viewMode === 'set') setViewMode('single');
+  setTimeout(() => viewer.lookAlong(F.dir, F.up), 50);
 }
 const numberedFaces = () => {
   const def = DICE[settings.type];
@@ -2508,7 +2587,7 @@ drawPage = createDrawPage({
     type: settings.type, name: dieName(activeEntry()), result: results.get(settings.activeDie) || lastResult,
     drawing: settings.drawing, dice: settings.dice.map((d) => ({ id: d.id, name: dieName(d) })), activeId: settings.activeDie,
     color: settings.color || '#e8e4dc', ink: settings.ink || '#1f2a44', border: settings.border, depth: settings.depth, style: settings.style,
-    pictures: settings.pictures || {}, faceOverrides: settings.faceOverrides || {},
+    pictures: settings.pictures || {}, faceOverrides: settings.faceOverrides || {}, projection: settings.projection || null,
   }),
   setDrawing: (v) => { settings.drawing = v; },
   commit: () => { syncActive(); save(); },
@@ -2526,7 +2605,23 @@ drawPage = createDrawPage({
       if (!ox) delete ov.relief.ox; if (!oy) delete ov.relief.oy;
       if (final) afterPictureChange(true);
     },
-    library: (el, fi) => renderPictures(el, fi),
+    projection: (el) => renderProjectionControls(el),
+    toggleFace: (fi) => {
+      const p = settings.projection;
+      if (!p?.id) return;
+      const faces = new Set(p.faces || []);
+      if (faces.has(fi)) faces.delete(fi); else faces.add(fi);
+      settings.projection = { ...p, faces: [...faces].sort((a, b) => a - b) };
+      afterPictureChange(true);
+    },
+    moveProjection: (ox, oy, final) => {
+      const p = settings.projection;
+      if (!p?.id) return;
+      settings.projection = { ...p, ox, oy };
+      if (!ox) delete settings.projection.ox; if (!oy) delete settings.projection.oy;
+      if (final) afterPictureChange(true);
+    },
+    library: (el, fi, opts) => renderPictures(el, fi, opts),
     detail: (el) => { if (Object.keys(settings.pictures || {}).length) el.append(num(settings, 'reliefRes', { label: 'Picture detail', min: 0.08, max: 0.5, step: 0.01, unit: 'mm', onChange: () => rebuild(),
       hint: 'Distance between height samples (applies to every picture). Smaller shows finer detail but makes bigger files and slower builds. Most printers can\'t show much below 0.1 mm.' })); },
   },

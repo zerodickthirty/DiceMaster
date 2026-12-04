@@ -5,7 +5,7 @@
 import { buildDie, defaultLabels, d4VertexLabels, shrunkSolid, v3 } from './dice.js';
 import { buildLabel, buildGraphicLabel, rotateLabel, needsOrientationMark } from './text.js';
 import { draftedSolid } from './draft.js';
-import { reliefOf, reliefReplacesNumber, reliefPlacement, reliefCutter } from './relief.js';
+import { reliefOf, reliefPlacement, reliefCutter, faceRelief, projectionOf, projectionFrame, projectionPlacement, facesViewer } from './relief.js';
 import {
   analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub, insetPolygon,
 } from './layout.js';
@@ -297,11 +297,11 @@ const hasDrawing = (settings) => drawingHas(settings.drawing);
 /** Drawing cut depth: its own, or the numbers'. */
 export const drawingDepth = (settings) => Math.max(0.05, settings.drawing?.depth ?? settings.depth);
 /** Deepest picture relief on this die (0 if none). */
-const reliefDepthMax = (settings) => Math.max(0, ...Object.values(settings.faceOverrides || {}).map((ov) => reliefOf(ov, settings.pictures)?.depth || 0));
+const reliefDepthMax = (settings) => Math.max(0, projectionOf(settings)?.depth || 0, ...Object.values(settings.faceOverrides || {}).map((ov) => reliefOf(ov, settings.pictures)?.depth || 0));
 
 /** Deepest cut on face i (numbers, drawing, its picture relief). */
 const faceEngraveDepth = (settings, i) => Math.max(settings.style === 'emboss' ? 0 : numberDepthMax(settings),
-  hasDrawing(settings) ? drawingDepth(settings) : 0, reliefOf(settings.faceOverrides?.[i], settings.pictures)?.depth || 0);
+  hasDrawing(settings) ? drawingDepth(settings) : 0, faceRelief(settings, i)?.depth || 0);
 
 /**
  * Dself: how deep this face's cut is; Dother: how deep each neighbour's is.
@@ -352,7 +352,7 @@ export function planLabels(settings, font) {
   const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings), chamfer: effectiveChamfer(settings) });
   const minMargin = minFaceMargins(die, settings);
   const drawMinMargin = hasDrawing(settings) ? minFaceMargins(die, settings, drawingDepth(settings)) : minMargin;
-  const reliefMinMargin = reliefDepthMax(settings) > 0 ? minFaceMargins(die, settings, (i) => reliefOf(settings.faceOverrides?.[i], settings.pictures)?.depth || 0, undefined, true) : null;
+  const reliefMinMargin = reliefDepthMax(settings) > 0 ? minFaceMargins(die, settings, (i) => faceRelief(settings, i)?.depth || 0, undefined, true) : null;
   // Borders are engraved too: on steep sharp edges they move in just as far
   // as labels must (see minFaceMargins). reachAt = how far in it reaches.
   const baseReach = borderReach(settings);
@@ -401,7 +401,7 @@ export function planLabels(settings, font) {
   const allTexts = resolved.map((r) => r.text);
 
   die.faces.forEach((face, fi) => {
-    if (reliefReplacesNumber(faceOv(fi), settings.pictures)) return; // this face shows its picture instead
+    if (faceRelief(settings, fi)?.number === 'replace') return; // this face shows its picture instead
     const L = layoutFor(settings, fi);
     const flat = face.flat;
     const centroid = polygonCentroid(flat);
@@ -728,10 +728,15 @@ export function buildDieMesh(wasm, settings, font) {
     }
     // Picture reliefs: always cut into the face, deeper where the picture is darker.
     const reliefCuts = [];
+    const reliefIds = new Set(); // provenance of picture cuts, for depth shading in the preview
+    const proj = projectionOf(settings);
+    const projF = proj ? projectionFrame(plan.die.faces, proj, settings.pictures[proj.id]) : null;
+    const awayFaces = [];
     for (const fi of drawFaces(plan.die)) {
-      const r = reliefOf(settings.faceOverrides?.[fi], settings.pictures);
+      const r = faceRelief(settings, fi);
       const face = plan.die.faces[fi];
       if (!r || !face.flat || face.flat.length < 3) continue;
+      if (r.projected && (!projF || !facesViewer(face, projF))) { awayFaces.push(plan.faceNames?.[fi] ?? fi + 1); continue; }
       const reach = plan.borderReachAt?.[fi] || 0;
       const m = Math.max(plan.reliefMinMargin?.[fi] || 0, Math.max(0, r.margin), reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0);
       let areaCs = keep(keep(new CrossSection([face.flat], 'NonZero')).offset(-m, 'Miter', 4));
@@ -745,12 +750,15 @@ export function buildDieMesh(wasm, settings, font) {
       if (!area || area.length < 3) continue;
       const pic = settings.pictures[r.id];
       const fr = faceDrawFrame(face);
-      const place = reliefPlacement(area, fr.c, pic, { ...r, R: fr.R });
+      const place = r.projected ? projectionPlacement(face, projF) : reliefPlacement(area, fr.c, pic, { ...r, R: fr.R });
       const box = keep(reliefCutter(wasm, area, pic, r, place, { res: Math.max(0.05, settings.reliefRes || 0.2) }));
-      const prism = keep(keep(Manifold.extrude(areaCs, r.depth + 2)).translate([0, 0, -r.depth - 1]));
-      const cut = keep(box.intersect(prism));
+      const prism = keep(keep(keep(Manifold.extrude(areaCs, r.depth + 2)).translate([0, 0, -r.depth - 1])).asOriginal());
+      const boxO = keep(box.asOriginal());
+      reliefIds.add(boxO.originalID()); reliefIds.add(prism.originalID());
+      const cut = keep(boxO.intersect(prism));
       if (!cut.isEmpty()) reliefCuts.push(keep(cut.transform(faceMatrix(face))));
     }
+    if (awayFaces.length) plan.warnings.push(`Projected picture skips face${awayFaces.length > 1 ? 's' : ''} ${awayFaces.join(', ')}: turned away from the viewing angle.`);
     if (reliefCuts.length) {
       result = keep(result.subtract(keep(Manifold.union(reliefCuts))));
       result = dropSlivers(Manifold, result, keep);
@@ -781,7 +789,8 @@ export function buildDieMesh(wasm, settings, font) {
     if (raw.runIndex && raw.runOriginalID) {
       for (let r = 0; r < raw.runOriginalID.length; r++) {
         if (raw.runOriginalID[r] === bodyId) continue;
-        rawLabel.fill(1, raw.runIndex[r] / 3, raw.runIndex[r + 1] / 3);
+        // 1: numbers and drawings (solid ink); 2: picture reliefs (shaded by depth).
+        rawLabel.fill(reliefIds.has(raw.runOriginalID[r]) ? 2 : 1, raw.runIndex[r] / 3, raw.runIndex[r + 1] / 3);
       }
     }
     // Collapse zero-area triangles and redundant collinear vertices left at
