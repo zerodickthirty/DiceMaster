@@ -2150,9 +2150,11 @@ function renderDrawingSection(body) {
   body.append(p, row);
   if (!has) return;
   const opts = { clear: d.clear ?? 0.4, margin: d.margin ?? 0.6 };
+  const dep = { same: d.depth == null, depth: d.depth ?? settings.depth };
   const changed = () => {
     Object.assign(settings.drawing, opts);
     if (settings.drawing.draft) Object.assign(settings.drawing.draft, opts); // keep the draft in step
+    for (const o of [settings.drawing, settings.drawing.draft].filter(Boolean)) { if (dep.same) delete o.depth; else o.depth = dep.depth; }
     settings.drawing.src = drawKeyOf(settings.drawing.draft);
     rebuild();
   };
@@ -2160,7 +2162,11 @@ function renderDrawingSection(body) {
   remove.type = 'button'; remove.className = 'link danger'; remove.textContent = 'Remove Drawing from Die';
   remove.title = 'Your drawing stays on the Draw page; Apply to Die puts it back';
   remove.onclick = () => applyDrawing(null);
+  const emb = settings.style === 'emboss';
   body.append(
+    check(dep, 'same', { label: `Same ${emb ? 'height' : 'depth'} as the numbers`, onChange: () => { if (!dep.same) dep.depth = settings.depth; changed(); buildPanel(); } }),
+    ...(dep.same ? [] : [num(dep, 'depth', { label: emb ? 'Drawing height' : 'Drawing depth', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange: changed,
+      hint: emb ? 'How far the drawing stands out from the face.' : 'How deep the drawing is cut. Deeper cuts keep the drawing (and the numbers) a little further from sharp edges.' })]),
     num(opts, 'clear', { label: 'Space around numbers', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: changed,
       hint: 'The drawing stops this far from the numbers so they stay readable. 0 lets it run into them.' }),
     num(opts, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: changed,
@@ -2174,7 +2180,7 @@ function renderDrawingSection(body) {
   }
   body.append(remove);
 }
-const drawKeyOf = (d) => (d ? JSON.stringify({ s: d.strokes, f: d.faces, c: d.clear, m: d.margin }) : undefined);
+const drawKeyOf = (d) => (d ? JSON.stringify({ s: d.strokes, f: d.faces, c: d.clear, m: d.margin, ...(d.depth != null ? { d: d.depth } : {}) }) : undefined);
 
 /** Put the Draw page's traced drawing on the active die (null: take it off). */
 function applyDrawing(applied) {
@@ -2210,7 +2216,7 @@ drawPage = createDrawPage({
   state: () => ({
     type: settings.type, name: dieName(activeEntry()), result: results.get(settings.activeDie) || lastResult,
     drawing: settings.drawing, dice: settings.dice.map((d) => ({ id: d.id, name: dieName(d) })), activeId: settings.activeDie,
-    color: settings.color || '#e8e4dc', ink: settings.ink || '#1f2a44', border: settings.border,
+    color: settings.color || '#e8e4dc', ink: settings.ink || '#1f2a44', border: settings.border, depth: settings.depth, style: settings.style,
   }),
   setDrawing: (v) => { settings.drawing = v; },
   commit: () => { syncActive(); save(); },

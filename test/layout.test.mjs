@@ -8,6 +8,7 @@ import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/co
 import { DICE, buildDie } from '../src/core/dice.js';
 import { draftedSolid } from '../src/core/draft.js';
 import { traceField, ringArea } from '../src/core/trace.js';
+import { unfold, faceAdjacency } from '../src/core/net.js';
 import * as localFonts from '../src/localfonts.js';
 
 const buf = readFileSync(new URL('../node_modules/@fontsource/roboto-condensed/files/roboto-condensed-latin-700-normal.woff', import.meta.url));
@@ -235,6 +236,43 @@ test('drawing: engraved on every numbered face, per-face turn/mirror/off, kept i
   // Clearing around numbers cuts less than letting the drawing run through them.
   assert.ok(vol({ contours, clear: 0 }) < all);
   for (const type of ['d4', 'd20', 'd7']) vol({ contours, faces: { 1: { rot: 45, mirror: true } } }, type);
+});
+
+test('drawing depth: own depth cuts deeper/shallower, edges stay sound, limits grow with depth', () => {
+  const bars = []; for (let y = -3; y < 3; y += 0.5) bars.push([[-4, y], [4, y], [4, y + 0.2], [-4, y + 0.2]]);
+  const vol = (type, drawing) => {
+    const r = buildDieMesh(wasm, settingsFor(type, {}, { drawing }), font);
+    assert.equal(r.stats.genus, 0, `${type} genus ${r.stats.genus} (${JSON.stringify(drawing && drawing.depth)})`);
+    return r.stats.volume;
+  };
+  const plain = vol('d6', null);
+  const same = plain - vol('d6', { contours: bars, margin: 0 });
+  const deep = plain - vol('d6', { contours: bars, margin: 0, depth: DEFAULT_SETTINGS.depth * 2 });
+  const shallow = plain - vol('d6', { contours: bars, margin: 0, depth: DEFAULT_SETTINGS.depth / 2 });
+  assert.ok(deep > same * 1.2 && shallow < same * 0.7, `same ${same} deep ${deep} shallow ${shallow}`);
+  for (const type of ['d4', 'd8', 'd10', 'd20']) vol(type, { contours: bars, margin: 0, depth: 1.5 });
+  const floor = (depth) => Math.max(...planLabels(settingsFor('d8', {}, { drawing: { contours: bars, depth } }), font).drawMinMargin);
+  assert.ok(floor(1.5) > floor(0.3), 'deeper drawing stays further from sharp edges');
+});
+
+test('unfolded net: every face placed, no overlaps, shared edges line up, nothing mirrored', () => {
+  for (const type of Object.keys(DICE)) {
+    const die = buildDie(type, { ...DEFAULT_SETTINGS, size: DICE[type].defaultSize, rounding: 0, chamfer: 0 });
+    const { T, edges, clash } = unfold(die.faces);
+    assert.ok(T.every(Boolean), `${type}: all faces placed`);
+    assert.equal(clash, 0, `${type}: overlaps`);
+    assert.equal(edges.length, die.faces.length - 1, `${type}: spanning tree`);
+    for (const M of T) assert.ok(M.a * M.d - M.b * M.c > 0.999, `${type}: rigid, not mirrored`);
+    // Each fold edge is the same segment seen from both faces.
+    const adj = faceAdjacency(die.faces);
+    for (const [i, j, a, b] of edges) {
+      const e = adj[i].find((x) => x.j === j);
+      const Pj = die.faces[j].poly;
+      const ap = (M, [x, y]) => [M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f];
+      const q0 = ap(T[j], Pj[(e.ej + 1) % Pj.length]), q1 = ap(T[j], Pj[e.ej]);
+      assert.ok(Math.hypot(q0[0] - a[0], q0[1] - a[1]) < 1e-6 && Math.hypot(q1[0] - b[0], q1[1] - b[1]) < 1e-6, `${type}: edge ${i}-${j}`);
+    }
+  }
 });
 
 test('draft keeps the surface outline (sharp corners) and narrows the floor', () => {

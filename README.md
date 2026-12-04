@@ -34,6 +34,10 @@ The **Draw** page (switch at the top of the panel) shows one face of the die, fl
 
 - **Turn** a face's copy by one side of the face (or any angle), **mirror** it, or **leave the face blank**. **Use This on Every Face** copies one face's turn and mirror to all.
 - **Mirror left/right as I draw** makes symmetric designs.
+- **Unfolded** (top left of the drawing) lays the whole die out flat, so you can see how the copies sit next to each other. Draw on any face there and every face updates; the face you draw on becomes the selected one.
+- **Drawing depth** (under *On the die*) cuts the drawing deeper or shallower than the numbers, or leave **Same depth as the numbers** ticked. On sharp edges, deeper cuts keep the drawing and the numbers on neighbouring faces a little further from the edge, so the numbers can get slightly smaller.
+
+![The unfolded view: every face of a D20 laid out flat with the drawing on each](docs/images/draw-net.png)
 - The drawing stops a set distance from the numbers (0.4 mm unless you change it) and from the edges. Inside a face border, or near steep sharp edges, it is trimmed further in.
 - Nothing changes on the die until you press **Apply to Die**. The die is then engraved (or embossed) with the drawing, using the same depth and style as the numbers. The drawing stays editable on the Draw page, and the Surface tab's **Drawing** section can adjust the spacing or remove it. Each die in a set has its own drawing.
 

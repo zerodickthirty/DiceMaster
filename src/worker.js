@@ -59,7 +59,7 @@ function build(wasm, settings, font) {
     positions: r.positions, indices: r.indices, triLabel: r.triLabel, core: r.core,
     stats: { ...r.stats, ms },
     warnings: plan.warnings,
-    faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u, v: f.v, flat: f.flat })),
+    faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u, v: f.v, flat: f.flat, poly: f.poly })),
     // Per-label outline in face coordinates, for picking / dragging in the viewer.
     labels: plan.items.map((it) => ({
       face: it.fi, k: it.inst.k, text: it.inst.text, scale: it.scale,

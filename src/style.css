@@ -276,6 +276,8 @@ body.page-draw .status { bottom: 112px; }
 .draw-actions button.link { align-self: flex-start; }
 .draw-main { flex: 1; min-height: 0; position: relative; padding: 14px; }
 .draw-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+.draw-view { position: absolute; top: 12px; left: 12px; background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-size: 13px; }
+.draw-view button { padding: 6px 12px; flex: none; }
 .draw-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 .draw-empty:empty { display: none; }
 .draw-strip { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line); flex: none; }

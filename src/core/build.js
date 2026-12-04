@@ -271,7 +271,7 @@ export function faceDrawFrame(face) {
  */
 export function drawingFloor(plan, settings, fi) {
   const reach = plan.borderReachAt?.[fi] || 0;
-  return Math.max(plan.minMargin?.[fi] || 0, reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0);
+  return Math.max((plan.drawMinMargin || plan.minMargin)?.[fi] || 0, reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0);
 }
 
 export const drawFaces = (die) => die.faces.map((f, i) => i).filter((i) => !die.def.labelFaces || die.def.labelFaces(die.faces[i]));
@@ -286,10 +286,17 @@ export const drawFaces = (die) => die.faces.map((f, i) => i).filter((i) => !die.
  * matters for sharp edges at steep angles: a sharp D4 (70.5°) or D3 (60°).
  */
 export const ENGRAVE_WALL = 0.2; // mm of material kept between engravings
-function minFaceMargins(die, settings) {
+/** Deepest number cut (balance can deepen some faces). */
+const numberDepthMax = (settings) => Math.max(0.05, settings.depth) * (settings.balance ? BALANCE_RANGE[1] : 1);
+const hasDrawing = (settings) => !!settings.drawing?.contours?.length;
+/** Drawing cut depth: its own, or the numbers'. */
+export const drawingDepth = (settings) => Math.max(0.05, settings.drawing?.depth ?? settings.depth);
+/** Deepest cut of anything engraved on a face. */
+const engraveDepthMax = (settings) => Math.max(numberDepthMax(settings), hasDrawing(settings) ? drawingDepth(settings) : 0);
+
+function minFaceMargins(die, settings, Dself = numberDepthMax(settings), Dother = engraveDepthMax(settings)) {
   const none = die.faces.map(() => 0);
   if (settings.style === 'emboss') return none;
-  const D = Math.max(0.05, settings.depth) * (settings.balance ? BALANCE_RANGE[1] : 1);
   const labelled = (f) => !die.def.labelFaces || die.def.labelFaces(f);
   return die.faces.map((A) => {
     if (!labelled(A)) return 0;
@@ -303,7 +310,7 @@ function minFaceMargins(die, settings) {
       if (sinA < 0.05) continue; // (nearly) parallel: never meet
       const cosA = -v3.dot(A.normal, B.normal);
       rules.push({ g, sinA, c: v3.dot(B.normal, B.origin) - v3.dot(B.normal, A.origin),
-        x: ((labelled(B) ? D * (1 + cosA) : D * cosA) + ENGRAVE_WALL) / sinA });
+        x: (Dself * cosA + (labelled(B) ? Dother : 0) + ENGRAVE_WALL) / sinA });
     }
     // The area labels may use is the flat face shrunk by the margin; find the
     // smallest margin whose area keeps clear of every line.
@@ -327,6 +334,7 @@ function minFaceMargins(die, settings) {
 export function planLabels(settings, font) {
   const die = buildDie(settings.type, { ...settings, rounding: effectiveRounding(settings), chamfer: effectiveChamfer(settings) });
   const minMargin = minFaceMargins(die, settings);
+  const drawMinMargin = hasDrawing(settings) ? minFaceMargins(die, settings, drawingDepth(settings)) : minMargin;
   // Borders are engraved too: on steep sharp edges they move in just as far
   // as labels must (see minFaceMargins). reachAt = how far in it reaches.
   const baseReach = borderReach(settings);
@@ -509,7 +517,7 @@ export function planLabels(settings, font) {
   const contents = resolved.map((r, i) => (multi && !faceOv(i).graphic
     ? { text: plan_texts_for(i) }
     : r.graphic ? { graphic: r.graphic.name } : { text: r.text }));
-  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase, borderInsets, minMargin, borderReachAt: die.faces.map((_, fi) => reachAt(fi)) };
+  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase, borderInsets, minMargin, drawMinMargin, borderReachAt: die.faces.map((_, fi) => reachAt(fi)) };
 
   function plan_texts_for(i) { return items.filter((it) => it.fi === i).map((it) => it.inst.text).join(' '); }
 }
@@ -649,7 +657,7 @@ export function buildDieMesh(wasm, settings, font) {
         if (clear > 0 && labelCs.has(fi)) cs = keep(cs.subtract(keep(labelCs.get(fi).offset(clear, 'Round', 2, 24))));
         cs = keep(cs.simplify(settings.curveTolerance * 0.25));
         if (cs.isEmpty() || cs.area() < 1e-3) continue;
-        marks.push({ cs, fi, face, group: null, what: `drawing (face ${plan.faceNames[fi]}` });
+        marks.push({ cs, fi, face, group: null, depth: drawingDepth(settings), what: `drawing (face ${plan.faceNames[fi]}` });
       }
     }
 
@@ -668,7 +676,7 @@ export function buildDieMesh(wasm, settings, font) {
       plan.balance = { clamped, min: Math.min(...faceDepth.values()), max: Math.max(...faceDepth.values()) };
     }
     for (const m of marks) {
-      const solid = cutter(m.cs, m.what, faceDepth.get(m.group) ?? depth);
+      const solid = cutter(m.cs, m.what, m.depth ?? faceDepth.get(m.group) ?? depth);
       if (solid) solids.push(keep(solid.transform(faceMatrix(m.face))));
     }
 
