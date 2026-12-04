@@ -14,6 +14,7 @@ import { faceDrawFrame, drawingHas } from './core/build.js';
 import { insetPolygon } from './core/layout.js';
 import { DICE } from './core/dice.js';
 import { unfold, faceAdjacency, hinge } from './core/net.js';
+import { reliefOf, reliefPlacement } from './core/relief.js';
 
 const TRACE_PX = 1024;
 
@@ -21,7 +22,7 @@ export function createDrawPage(ctx) {
   // ctx: { panel, stage, ui: { section, num, check, seg, field },
   //        state() -> { type, name, result, drawing, dice:[{id,name}], activeId, color, ink },
   //        commit(), activateDie(id), apply(applied|null), back() }
-  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all' };
+  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all', mode: 'draw' };
   try { if (localStorage.getItem('dicemaster.drawView') === 'net') st.view = 'net'; } catch {}
   let geo = null; // { faces, frames, drawable, glyphs, names, key }
 
@@ -56,7 +57,7 @@ export function createDrawPage(ctx) {
     const frames = faces.map((f) => (f.flat?.length >= 3 ? faceDrawFrame(f) : null));
     const glyphs = faces.map(() => []);
     for (const g of r.glyphs || []) glyphs[g.face]?.push(...g.rings);
-    geo = { faces, frames, drawable, glyphs, names: r.faceNames || [], floor: faces.map((_, i) => r.drawFloor?.[i] || 0), adj: faceAdjacency(faces), hinges: new Map() };
+    geo = { faces, frames, drawable, glyphs, names: r.faceNames || [], floor: faces.map((_, i) => r.drawFloor?.[i] || 0), reliefFloor: faces.map((_, i) => r.reliefFloor?.[i] || 0), adj: faceAdjacency(faces), hinges: new Map() };
     if (!drawable.includes(st.sel)) st.sel = drawable[0] ?? null;
   }
 
@@ -181,6 +182,7 @@ export function createDrawPage(ctx) {
         g.save(); g.fillStyle = 'rgba(0,0,0,.45)'; g.font = `600 ${clipTo ? 11 : 14}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillText('Blank', cx, cy + (clipTo ? 4 : 0)); g.restore();
       }
     }
+    paintRelief(g, dpr, fi, P);
     // Drawing: faint everywhere, solid where it will be engraved (inside the margin).
     const layer = scratch(g.canvas.width, g.canvas.height);
     const lg = layer.getContext('2d');
@@ -228,6 +230,63 @@ export function createDrawPage(ctx) {
       g.save(); g.setLineDash([5, 4]); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1;
       g.beginPath(); pathOf(g, inner, toPx); g.stroke(); g.restore();
     }
+  }
+
+  // Picture relief preview: the picture as ink, stronger where it's cut deeper.
+  const inkCache = new Map();
+  function inkImage(pic, r, ink) {
+    const key = `${pic.data.length}:${pic.data.slice(0, 64)}:${r.invert}:${r.contrast}:${ink}`;
+    let c = inkCache.get(key);
+    if (c) return c;
+    c = document.createElement('canvas'); c.width = pic.w; c.height = pic.h;
+    const g = c.getContext('2d'); const im = g.createImageData(pic.w, pic.h);
+    const bin = atob(pic.data);
+    const n = parseInt((ink || '#1f2a44').slice(1), 16);
+    const k = Math.max(0.1, r.contrast || 1);
+    for (let i = 0; i < pic.w * pic.h; i++) {
+      const lum = bin.charCodeAt(i) / 255;
+      let dark = r.invert ? lum : 1 - lum;
+      dark = Math.min(1, Math.max(0, (dark - 0.5) * k + 0.5));
+      im.data[i * 4] = (n >> 16) & 255; im.data[i * 4 + 1] = (n >> 8) & 255; im.data[i * 4 + 2] = n & 255; im.data[i * 4 + 3] = Math.round(dark * 235);
+    }
+    g.putImageData(im, 0, 0);
+    if (inkCache.size > 12) inkCache.delete(inkCache.keys().next().value);
+    inkCache.set(key, c);
+    return c;
+  }
+  function paintRelief(g, dpr, fi, P) {
+    const s = ctx.state();
+    const r = reliefOf(s.faceOverrides?.[fi], s.pictures);
+    if (!r) return;
+    const face = geo.faces[fi];
+    const m = Math.max(geo.reliefFloor[fi] || 0, Math.max(0, r.margin));
+    const area = insetPolygon(face.flat, m);
+    if (!area || area.length < 3) return;
+    const pic = s.pictures[r.id];
+    const pl = reliefPlacement(area, geo.frames[fi].c, pic, r);
+    const layer = scratch(g.canvas.width, g.canvas.height, 'relief');
+    const lg = layer.getContext('2d');
+    lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, layer.width, layer.height);
+    const toPx = toPxOf(P);
+    lg.save();
+    lg.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lg.beginPath(); pathOf(lg, area, toPx); lg.clip();
+    // picture pixel (x, y) -> face mm: c + Rot · ((x / w · 2 − 1) · hw, (1 − y / h · 2) · hh)
+    const A = { a: pl.cos * (2 * pl.hw / pic.w), b: pl.sin * (2 * pl.hw / pic.w), c: pl.sin * (2 * pl.hh / pic.h), d: -pl.cos * (2 * pl.hh / pic.h) };
+    const T = { ...A, e: pl.c[0] - pl.cos * pl.hw - pl.sin * pl.hh, f: pl.c[1] - pl.sin * pl.hw + pl.cos * pl.hh };
+    const M = compose({ a: dpr, b: 0, c: 0, d: dpr, e: 0, f: 0 }, compose(P, T));
+    lg.setTransform(M.a, M.b, M.c, M.d, M.e, M.f);
+    lg.imageSmoothingEnabled = true;
+    lg.drawImage(inkImage(pic, r, s.ink), 0, 0);
+    lg.restore();
+    // Uncut gap around the number.
+    if (r.number === 'behind' && geo.glyphs[fi].length) {
+      const k = Math.sqrt(Math.abs(P.a * P.d - P.b * P.c));
+      lg.save(); lg.setTransform(dpr, 0, 0, dpr, 0, 0); lg.globalCompositeOperation = 'destination-out';
+      lg.beginPath(); for (const ring of geo.glyphs[fi]) pathOf(lg, ring, toPx);
+      lg.fill('evenodd'); lg.lineJoin = 'round'; lg.lineWidth = 2 * Math.max(0, r.clear) * k; lg.stroke(); lg.restore();
+    }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(layer, 0, 0); g.restore();
   }
 
   /** One face filling canvas cv. Returns the view (for pointer mapping). */
@@ -375,6 +434,7 @@ export function createDrawPage(ctx) {
     // In the unfolded view, draw on whichever face the pointer is on (it becomes the selected face).
     const hit = view.faceAt(pxOf(e));
     if (hit == null) return;
+    if (st.mode === 'picture') { if (hit !== st.sel) { st.sel = hit; renderAll(); } return; }
     if (hit !== st.sel) { st.sel = hit; renderPanel(); renderStrip(); }
     if (ft(st.sel).off && st.where !== 'here') { drawBig(); return; }
     ensureDraft();
@@ -467,7 +527,13 @@ export function createDrawPage(ctx) {
 
     const intro = document.createElement('div');
     intro.className = 'draw-intro';
-    intro.innerHTML = `<p class="muted small">Draw on a face and it appears on every numbered face of the ${escape(s.name)}. Pick a face (in the strip below, or in the Unfolded view) to turn or mirror its copy. Nothing changes on the die until you press <b>Apply to Die</b>.</p>`;
+    intro.append(ui.seg(st, 'mode', [['draw', 'Drawing'], ['picture', 'Pictures']], { label: '', onChange: () => renderAll() }));
+    const introText = document.createElement('p');
+    introText.className = 'muted small';
+    introText.innerHTML = st.mode === 'picture'
+      ? `Cut a photo or picture into faces of the ${escape(s.name)}, deeper where it's darker. Click a face (in the strip below, or in the Unfolded view) to choose it. Picture changes go on the die straight away.`
+      : `Draw on a face and it appears on every numbered face of the ${escape(s.name)}. Pick a face (in the strip below, or in the Unfolded view) to turn or mirror its copy. Nothing changes on the die until you press <b>Apply to Die</b>.`;
+    intro.append(introText);
     if (s.dice.length > 1) {
       const sel = document.createElement('select');
       sel.setAttribute('aria-label', 'Die to draw on');
@@ -477,6 +543,7 @@ export function createDrawPage(ctx) {
       intro.append(ui.field('Die', sel));
     }
     p.append(intro);
+    if (st.mode === 'picture') { renderPicturePanel(p); return; }
 
     // Tools
     const [dT, bT] = ui.section('Pen');
@@ -604,6 +671,20 @@ export function createDrawPage(ctx) {
     bar.append(btn('Back to Design', () => ctx.back(), '', 'link'));
     p.append(bar);
   }
+  function renderPicturePanel(p) {
+    const { ui } = ctx;
+    const [dF, bF] = ui.section('Picture on this face');
+    if (geo && st.sel != null) ctx.pictures.controls(bF, st.sel);
+    else bF.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Waiting for the die to build…' }));
+    const [dL, bL] = ui.section('Pictures', true);
+    ctx.pictures.library(bL, st.sel);
+    ctx.pictures.detail(bL);
+    p.append(dF, dL);
+    const bar = document.createElement('div');
+    bar.className = 'actions draw-actions';
+    bar.append(btn('Back to Design', () => ctx.back(), '', 'link'));
+    p.append(bar);
+  }
   function btn(text, onclick, title = '', cls = '') {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = text; if (title) b.title = title; if (cls) b.className = cls;
@@ -672,7 +753,12 @@ export function createDrawPage(ctx) {
   return {
     show() { active = true; renderAll(); },
     hide() { active = false; st.stroke = null; },
-    refresh(opts) { renderAll(opts); },
+    refresh(opts = {}) {
+      // A result arriving while a control has focus (e.g. a slider mid-drag) shouldn't rebuild the panel under it.
+      if (opts.soft && ctx.panel.contains(document.activeElement)) opts = { ...opts, panel: false };
+      renderAll(opts);
+    },
+    openPictures(fi) { st.mode = 'picture'; if (fi != null) st.sel = fi; renderAll(); },
     get active() { return active; },
     // for tests
     _trace() { computeGeo(); return draft() ? traceDrawing(draft()) : []; },

@@ -70,6 +70,7 @@ function build(wasm, settings, font) {
     // Number outlines in face coordinates (0.01 mm), for guides on the Draw page.
     glyphs: plan.items.map((it) => ({ face: it.fi, rings: labelOutlines(it, font, settings).flat().map((r) => r.map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100])) })),
     drawFloor: plan.die.faces.map((_, fi) => Math.round(drawingFloor(plan, settings, fi) * 1000) / 1000),
+    reliefFloor: plan.die.faces.map((_, fi) => { const reach = plan.borderReachAt?.[fi] || 0; return Math.round(Math.max(plan.reliefMinMargin?.[fi] || 0, reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0) * 1000) / 1000; }),
     texts: plan.texts, values: plan.values, contents: plan.contents, faceNames: plan.faceNames,
     roundingMax: plan.die.roundingMax, rounding: plan.die.rounding,
     overlays: overlays(plan),

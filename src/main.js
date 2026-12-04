@@ -280,7 +280,7 @@ worker.onmessage = (e) => {
     const rh = $('#roundingHint');
     if (rh) rh.textContent = `Up to ${(r.roundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
     renderFaceChips();
-    if (drawPage?.active) drawPage.refresh();
+    if (drawPage?.active) drawPage.refresh({ soft: true });
   }
   renderBalance();
   showStatus();
@@ -1025,10 +1025,21 @@ function buildPanel() {
         hint: 'Numbers stay at least this far inside the border. Larger values make the numbers smaller.' }),
     ] : []),
   );
-  const [dDraw, bDraw] = section('Drawing', drawingHas(settings.drawing), 'A design you draw on the Draw page, repeated on every numbered face (each face can turn or mirror its copy). It is cut with the same depth and style as the numbers.');
+  const [dDraw, bDraw] = section('Drawing', drawingHas(settings.drawing), 'A design you draw on the Graphics page, repeated on every numbered face (each face can turn or mirror its copy). It is cut with the same depth and style as the numbers.');
   renderDrawingSection(bDraw);
-  const [dRel, bRel] = section('Picture Relief', Object.keys(settings.pictures || {}).length > 0, 'A photo or picture cut into chosen faces with varying depth (darker = deeper), like a lithophane. Pick the faces in the face editor.');
-  renderPictures(bRel);
+  const [dRel, bRel] = section('Picture Relief', Object.values(settings.faceOverrides || {}).some((o) => o.relief?.id), 'A photo or picture cut into chosen faces with varying depth (darker = deeper), like a lithophane. Set up on the Graphics page.');
+  {
+    const on = Object.entries(settings.faceOverrides || {}).filter(([, o]) => o.relief?.id && settings.pictures?.[o.relief.id]).map(([f]) => lastFaceNames[+f] ?? +f + 1);
+    const p = document.createElement('p');
+    p.className = 'muted small';
+    p.textContent = on.length ? `${dieName(activeEntry())} has pictures on face ${on.join(', ')}.` : 'Cut photos or pictures into chosen faces.';
+    const go = document.createElement('button');
+    go.type = 'button'; go.textContent = on.length ? 'Edit on the Graphics Page' : 'Open the Graphics Page';
+    go.onclick = () => openPictureOn(null);
+    bRel.append(p, go);
+    if (Object.keys(settings.pictures || {}).length) bRel.append(num(settings, 'reliefRes', { label: 'Picture detail', min: 0.08, max: 0.5, step: 0.01, unit: 'mm', onChange: () => rebuild(),
+      hint: 'Distance between height samples. Smaller shows finer detail but makes bigger files and slower builds.' }));
+  }
   const [dBal, bBal] = section('Balance', false);
   bBal.append(check(S, 'balance', {
     label: 'Even out engraving volume', onChange: () => { onChange(); },
@@ -1682,7 +1693,22 @@ function renderFaceEditor() {
     }));
   }
 
-  renderReliefControls(el, ov, commit);
+  if (ov.relief?.id && settings.pictures?.[ov.relief.id]) {
+    const p = document.createElement('div');
+    p.className = 'face-head';
+    p.innerHTML = `<span class="lbl">Picture · <b>${escapeHtml(settings.pictures[ov.relief.id].name)}</b>${ov.relief.number === 'replace' ? ' (instead of the number)' : ''}</span>`;
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'link'; go.textContent = 'Edit on Graphics Page';
+    go.onclick = () => openPictureOn(i);
+    p.append(go);
+    el.appendChild(p);
+  } else {
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'link'; go.textContent = 'Add a Picture to This Face…';
+    go.title = 'Cut a photo or picture into this face (on the Graphics page)';
+    go.onclick = () => openPictureOn(i);
+    el.appendChild(go);
+  }
 
   // Dragged / nudged position.
   const nudges = Object.entries(ov.nudge || {});
@@ -1793,7 +1819,7 @@ async function importPictureFile(file, faceIndex = selectedFace) {
       settings.faceOverrides[faceIndex] = { ...(settings.faceOverrides[faceIndex] || {}), relief: { id } };
     }
     openState.set('Picture Relief', true);
-    buildPanel(); renderFaceEditor(); rebuild();
+    afterPictureChange(true);
     setStatus('ok', `Added picture "${pic.name}" (${pic.w}×${pic.h})${faceIndex != null ? ` on ${faceLabel(faceIndex)}` : ''}`);
   } catch (err) { setStatus('err', `Picture import failed: ${err.message}`); }
 }
@@ -1817,12 +1843,19 @@ function pictureUpload(onFile, text) {
   lbl.className = 'upload'; lbl.textContent = text; lbl.appendChild(up);
   return lbl;
 }
-function renderPictures(body) {
+/** After any picture change: rebuild, and redraw whichever page is showing. structural: controls changed too. */
+function afterPictureChange(structural = false) {
+  rebuild();
+  if (drawPage?.active) drawPage.refresh({ panel: structural });
+  else if (structural) { buildPanel(); renderFaceEditor(); }
+}
+/** Picture library. fi: the face "Use on" puts a picture on (null: none chosen). */
+function renderPictures(body, fi = null) {
   body.innerHTML = '';
   const hint = document.createElement('p');
-  hint.className = 'muted';
-  hint.textContent = 'Photos and drawings with clear contrast work best. Dark areas are cut deepest. Add one here or from a face\'s editor, then choose which faces show it (click a face on the die).';
-  body.append(pictureUpload((f) => importPictureFile(f), 'Add picture (PNG, JPG)'), hint);
+  hint.className = 'muted small';
+  hint.textContent = 'Photos and drawings with clear contrast work best. Dark areas are cut deepest.';
+  body.append(pictureUpload((f) => importPictureFile(f, fi), 'Add picture (PNG, JPG)'), hint);
   for (const [id, pic] of Object.entries(settings.pictures || {})) {
     const card = document.createElement('div');
     card.className = 'img-card pic-card';
@@ -1834,16 +1867,16 @@ function renderPictures(body) {
     row.className = 'row';
     const put = document.createElement('button');
     put.type = 'button'; put.className = 'link';
-    put.textContent = selectedFace != null ? `Use on ${faceLabel(selectedFace)}` : 'Select a face to use it';
-    put.disabled = selectedFace == null;
-    put.onclick = () => { settings.faceOverrides[selectedFace] = { ...(settings.faceOverrides[selectedFace] || {}), relief: { ...(settings.faceOverrides[selectedFace]?.relief || {}), id } }; rebuild(); renderFaceEditor(); renderPictures(body); };
+    put.textContent = fi != null ? `Use on ${faceLabel(fi)}` : 'Pick a face to use it';
+    put.disabled = fi == null;
+    put.onclick = () => { settings.faceOverrides[fi] = { ...(settings.faceOverrides[fi] || {}), relief: { ...(settings.faceOverrides[fi]?.relief || {}), id } }; afterPictureChange(true); };
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'link danger'; del.textContent = 'Remove';
     del.onclick = () => {
       delete settings.pictures[id];
       const strip = (fo) => { for (const o of Object.values(fo || {})) if (o.relief?.id === id) delete o.relief; };
       strip(settings.faceOverrides); settings.dice.forEach((d) => strip(d.faceOverrides));
-      buildPanel(); renderFaceEditor(); rebuild();
+      afterPictureChange(true);
     };
     row.append(put, del);
     card.append(head, picturePreview(pic, 160), row);
@@ -1855,15 +1888,21 @@ function renderPictures(body) {
   }
 }
 
-/** Face editor: picture relief on this face. */
-function renderReliefControls(el, ov, commit) {
+/** Picture relief controls for face fi (on the Graphics page). */
+function renderReliefControls(el, fi) {
+  const ov = { ...(settings.faceOverrides[fi] || {}) };
+  const commit = (structural = false) => {
+    const clean = Object.fromEntries(Object.entries(ov).filter(([, v]) => v !== undefined));
+    if (Object.keys(clean).length) settings.faceOverrides[fi] = clean; else delete settings.faceOverrides[fi];
+    afterPictureChange(structural);
+  };
   const pics = settings.pictures || {};
   const ids = Object.keys(pics);
   const box = document.createElement('div');
   box.className = 'relief-box';
   const head = document.createElement('div');
   head.className = 'face-head';
-  head.innerHTML = '<span class="lbl">Picture Relief</span>';
+  head.innerHTML = `<strong>${escapeHtml(faceLabel(fi))}</strong>`;
   box.append(head);
   const r = { ...RELIEF_DEFAULTS, ...(ov.relief || {}) };
   const has = !!(ov.relief?.id && pics[ov.relief.id]);
@@ -1871,19 +1910,20 @@ function renderReliefControls(el, ov, commit) {
     const next = { ...(ov.relief || {}), ...patch };
     for (const [k, v] of Object.entries(next)) if (k !== 'id' && v === RELIEF_DEFAULTS[k]) delete next[k];
     ov.relief = next.id ? next : undefined;
-    commit();
+    commit(false);
   };
   const pick = { id: has ? ov.relief.id : '' };
   const row = document.createElement('div');
   row.className = 'row';
   row.append(select(pick, 'id', [['', 'None'], ...ids.map((id) => [id, pics[id].name])], {
-    label: 'Picture', onChange: () => { if (pick.id) set({ id: pick.id }); else { ov.relief = undefined; commit(); } renderFaceEditor(); },
+    label: 'Picture', onChange: () => { if (!pick.id) ov.relief = undefined; else ov.relief = { ...(ov.relief || {}), id: pick.id }; commit(true); },
   }));
-  box.append(row, pictureUpload((f) => importPictureFile(f, selectedFace), ids.length ? 'Add another picture' : 'Add a picture (PNG, JPG)'));
+  box.append(row);
+  if (!ids.length) box.append(pictureUpload((f) => importPictureFile(f, fi), 'Add a picture (PNG, JPG)'));
   if (has) {
     const T = { ...r };
     box.append(
-      seg(T, 'number', [['behind', 'Number on top'], ['replace', 'Picture only']], { label: 'Number', onChange: () => { set({ number: T.number }); renderFaceEditor(); },
+      seg(T, 'number', [['behind', 'Number on top'], ['replace', 'Picture only']], { label: 'Number', onChange: () => { set({ number: T.number }); afterPictureChange(true); },
         hint: 'Number on top: the picture fills the face around the number, with a small uncut gap so it stays readable.\nPicture only: this face shows the picture instead of its number.' }),
       num(T, 'depth', { label: 'Depth', min: 0.2, max: 2.5, step: 0.05, unit: 'mm', onChange: () => set({ depth: T.depth }),
         hint: 'How deep the darkest parts are cut. White stays at the surface. Deeper reliefs show more contrast but keep further from sharp edges.' }),
@@ -1907,13 +1947,12 @@ function renderReliefControls(el, ov, commit) {
     every.title = 'Put this picture, with these settings, on every numbered face of this die';
     every.onclick = () => {
       const rel = { ...ov.relief };
-      for (const fi of numberedFaces()) settings.faceOverrides[fi] = { ...(settings.faceOverrides[fi] || {}), relief: { ...rel } };
-      ov.relief = rel;
-      rebuild(); renderFaceEditor();
+      for (const j of numberedFaces()) settings.faceOverrides[j] = { ...(settings.faceOverrides[j] || {}), relief: { ...rel } };
+      afterPictureChange(true);
     };
     const off = document.createElement('button');
     off.type = 'button'; off.className = 'link danger'; off.textContent = 'Remove from This Face';
-    off.onclick = () => { ov.relief = undefined; commit(); renderFaceEditor(); };
+    off.onclick = () => { ov.relief = undefined; commit(true); };
     all.append(every, off);
     box.append(all);
   }
@@ -2306,7 +2345,7 @@ $('#resetAll').onclick = () => {
 };
 
 // ------------------------------------------------------------ draw page --
-/** Surface tab: the drawing applied to this die (made on the Draw page). */
+/** Surface tab: the drawing applied to this die (made on the Graphics page). */
 function renderDrawingSection(body) {
   const d = settings.drawing;
   const has = drawingHas(d);
@@ -2319,7 +2358,7 @@ function renderDrawingSection(body) {
   row.className = 'row-btns';
   const open = document.createElement('button');
   open.type = 'button'; open.className = has ? '' : 'primary';
-  open.textContent = has ? 'Edit on the Draw Page' : 'Open the Draw Page';
+  open.textContent = has ? 'Edit on the Graphics Page' : 'Open the Graphics Page';
   open.onclick = () => setPage('draw');
   row.append(open);
   body.append(p, row);
@@ -2335,7 +2374,7 @@ function renderDrawingSection(body) {
   };
   const remove = document.createElement('button');
   remove.type = 'button'; remove.className = 'link danger'; remove.textContent = 'Remove Drawing from Die';
-  remove.title = 'Your drawing stays on the Draw page; Apply to Die puts it back';
+  remove.title = 'Your drawing stays on the Graphics page; Apply to Die puts it back';
   remove.onclick = () => applyDrawing(null);
   const emb = settings.style === 'emboss';
   body.append(
@@ -2357,7 +2396,7 @@ function renderDrawingSection(body) {
 }
 const drawKeyOf = (d) => (d ? JSON.stringify({ s: d.strokes, f: d.faces, c: d.clear, m: d.margin, ...(d.depth != null ? { d: d.depth } : {}) }) : undefined);
 
-/** Put the Draw page's traced drawing on the active die (null: take it off). */
+/** Put the Graphics page's traced drawing on the active die (null: take it off). */
 function applyDrawing(applied) {
   const draft = settings.drawing?.draft;
   settings.drawing = applied ? { ...applied, draft } : (draft ? { draft } : null);
@@ -2368,7 +2407,7 @@ function applyDrawing(applied) {
     setPage('design');
     setStatus('busy', `Engraving the drawing on ${dieName(activeEntry())}…`);
   } else {
-    setStatus('ok', `Drawing removed from ${dieName(activeEntry())} (it's still on the Draw page)`);
+    setStatus('ok', `Drawing removed from ${dieName(activeEntry())} (it's still on the Graphics page)`);
   }
 }
 
@@ -2384,6 +2423,11 @@ function setPage(page) {
   window.scrollTo(0, 0);
 }
 
+/** Go to the Graphics page's picture tools, on face fi if given. */
+function openPictureOn(fi) {
+  setPage('draw');
+  drawPage.openPictures(fi);
+}
 drawPage = createDrawPage({
   panel: $('#drawPanel'),
   stage: $('#drawStage'),
@@ -2392,6 +2436,7 @@ drawPage = createDrawPage({
     type: settings.type, name: dieName(activeEntry()), result: results.get(settings.activeDie) || lastResult,
     drawing: settings.drawing, dice: settings.dice.map((d) => ({ id: d.id, name: dieName(d) })), activeId: settings.activeDie,
     color: settings.color || '#e8e4dc', ink: settings.ink || '#1f2a44', border: settings.border, depth: settings.depth, style: settings.style,
+    pictures: settings.pictures || {}, faceOverrides: settings.faceOverrides || {},
   }),
   setDrawing: (v) => { settings.drawing = v; },
   commit: () => { syncActive(); save(); },
@@ -2399,6 +2444,12 @@ drawPage = createDrawPage({
   apply: applyDrawing,
   back: () => setPage('design'),
   status: setStatus,
+  pictures: {
+    controls: (el, fi) => renderReliefControls(el, fi),
+    library: (el, fi) => renderPictures(el, fi),
+    detail: (el) => { if (Object.keys(settings.pictures || {}).length) el.append(num(settings, 'reliefRes', { label: 'Picture detail', min: 0.08, max: 0.5, step: 0.01, unit: 'mm', onChange: () => rebuild(),
+      hint: 'Distance between height samples (applies to every picture). Smaller shows finer detail but makes bigger files and slower builds. Most printers can\'t show much below 0.1 mm.' })); },
+  },
 });
 for (const b of document.querySelectorAll('.page-switch button')) b.onclick = () => setPage(b.dataset.page);
 

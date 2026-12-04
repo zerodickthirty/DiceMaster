@@ -29,18 +29,18 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 
 ### Picture relief
 Cut a photo or picture into chosen faces with varying depth, like a lithophane: dark areas are cut deepest and white stays at the surface, so paint, ink or side light brings the picture out.
-- Add a picture in the Surface tab's **Picture Relief** section or straight from a face's editor (click a face on the die), then pick which faces show it. Each face can have its own picture, or use **Use on Every Numbered Face**.
+- On the **Graphics** page (formerly Draw), switch to **Pictures**, add a picture, and click faces (in the strip, or in the Unfolded view) to choose which show it. The face editor's **Add a Picture to This Face…** and the Surface tab's **Picture Relief** section jump straight there. Each face can have its own picture, or use **Use on Every Numbered Face**. Picture changes go on the die straight away (no Apply needed).
 - **Number:** *Number on top* fills the face around the number, leaving a small uncut gap so the number stays readable; *Picture only* shows the picture instead of the number.
 - Per face: depth, contrast, **invert** (light parts deeper, for a backlit lithophane in translucent resin), **Fill face** or **Whole picture**, turn, zoom, space around the number and distance from the edge.
 - **Picture detail** sets the spacing of height samples (0.2 mm by default). Pictures are always cut in, even on embossed dice, and are kept clear of sharp edges like everything else. Only the faces next to a deep picture are affected.
 - Pictures on only some faces remove material from those faces, so the die may roll slightly unevenly; you're warned when that's the case.
 
-![A picture cut into a D6 face around its number](docs/images/picture-relief.png)
+![The Graphics page in Pictures mode: a picture on a D6 face around its number](docs/images/picture-relief.png)
 
 ### Draw on the faces
-The **Draw** page (switch at the top of the panel) shows one face of the die, flat. Draw on it with a pen, straight lines or an eraser, and the drawing appears on every numbered face. The strip below shows each face's copy:
+The **Graphics** page (switch at the top of the panel), in **Drawing** mode, shows one face of the die, flat. Draw on it with a pen, straight lines or an eraser, and the drawing appears on every numbered face. The strip below shows each face's copy:
 
-![The Draw page: one face of a D20 with a drawing, and a strip of every face below](docs/images/draw-page.png)
+![The Graphics page: one face of a D20 with a drawing, and a strip of every face below](docs/images/draw-page.png)
 
 - **Turn** a face's copy by one side of the face (or any angle), **mirror** it, or **leave the face blank**. **Use This on Every Face** copies one face's turn and mirror to all.
 - **Mirror left/right as I draw** makes symmetric designs.
@@ -50,7 +50,7 @@ The **Draw** page (switch at the top of the panel) shows one face of the die, fl
 
 ![The unfolded view: every face of a D20 laid out flat with the drawing on each](docs/images/draw-net.png)
 - The drawing stops a set distance from the numbers (0.4 mm unless you change it) and from the edges. Inside a face border, or near steep sharp edges, it is trimmed further in.
-- Nothing changes on the die until you press **Apply to Die**. The die is then engraved (or embossed) with the drawing, using the same depth and style as the numbers. The drawing stays editable on the Draw page, and the Surface tab's **Drawing** section can adjust the spacing or remove it. Each die in a set has its own drawing.
+- Nothing changes on the die until you press **Apply to Die**. The die is then engraved (or embossed) with the drawing, using the same depth and style as the numbers. The drawing stays editable on the Graphics page, and the Surface tab's **Drawing** section can adjust the spacing or remove it. Each die in a set has its own drawing.
 
 ### Every common die
 D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
