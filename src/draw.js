@@ -10,6 +10,7 @@
  *   c_f + R_f · Rot(rot_f) · Mirror_f · p      (face 2D frame, v = up).
  */
 import { traceField } from './core/trace.js';
+import { createMiniPreview } from './drawpreview.js';
 import { faceDrawFrame, drawingHas } from './core/build.js';
 import { insetPolygon } from './core/layout.js';
 import { DICE } from './core/dice.js';
@@ -194,13 +195,15 @@ export function createDrawPage(ctx) {
    * Paint face fi with P (face mm -> CSS px): face, number guides, this face's
    * copy of the drawing (solid inside the trim line), and the trim line.
    */
-  function paintFace(g, dpr, fi, P, { big = false, faint = true, label = '', clipTo = null } = {}) {
+  function paintFace(g, dpr, fi, P, { big = false, faint = true, label = '', clipTo = null, decal = false } = {}) {
     const s = ctx.state();
     const face = geo.faces[fi];
     const toPx = toPxOf(P);
     const k = Math.sqrt(Math.abs(P.a * P.d - P.b * P.c));
     const d = draft() || { strokes: [], margin: 0.6, clear: 0.4 };
     const t = ft(fi);
+    // decal: just the drawing as it will be cut (for the 3D preview).
+    if (!decal) {
     // Face
     g.beginPath(); pathOf(g, face.flat, toPx);
     g.fillStyle = s.color; g.fill();
@@ -222,12 +225,13 @@ export function createDrawPage(ctx) {
     }
     paintRelief(g, dpr, fi, P);
     markProjected(g, fi, P);
+    }
     // Drawing: faint everywhere, solid where it will be engraved (inside the margin).
     const layer = scratch(g.canvas.width, g.canvas.height);
     const lg = layer.getContext('2d');
     lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, layer.width, layer.height);
     const M = compose({ a: dpr, b: 0, c: 0, d: dpr, e: 0, f: 0 }, compose(P, fwd(fi)));
-    const strokes = st.stroke && big ? [...d.strokes, ...st.stroke.list] : d.strokes;
+    const strokes = st.stroke && (big || decal) ? [...d.strokes, ...st.stroke.list] : d.strokes;
     if (!t.off) strokesInto(lg, M, strokes.filter((x) => !isFree(x)), s.ink);
     const own = freePieces(fi, strokes.filter(isFree));
     if (own.length) {
@@ -522,7 +526,9 @@ export function createDrawPage(ctx) {
   const stage = ctx.stage;
   stage.innerHTML = `
     <div class="draw-main"><canvas class="draw-canvas" aria-label="Drawing canvas"></canvas><div class="draw-empty muted"></div>
-      <div class="draw-view seg" role="group" aria-label="View"><button type="button" data-v="face">One Face</button><button type="button" data-v="net">Unfolded</button></div></div>
+      <div class="draw-view seg" role="group" aria-label="View"><button type="button" data-v="face">One Face</button><button type="button" data-v="net">Unfolded</button></div>
+      <button type="button" class="draw-3d-toggle" aria-pressed="false" title="Show or hide the 3D view of the die">3D</button>
+      <div class="draw-3d" hidden title="Drag to turn the die. Your drawing shows on it as you draw (it's cut into the die when you Apply)."><button type="button" class="draw-3d-face" title="Turn to the selected face">⟲</button></div></div>
     <div class="draw-strip" role="listbox" aria-label="Faces"></div>`;
   const canvas = stage.querySelector('.draw-canvas');
   const empty = stage.querySelector('.draw-empty');
@@ -530,6 +536,45 @@ export function createDrawPage(ctx) {
   canvas.style.touchAction = 'none';
   let view = null;
   new ResizeObserver(() => { if (active) drawBig(); }).observe(canvas);
+
+  // Live 3D view of the die, with the drawing being edited on its faces.
+  const box3d = stage.querySelector('.draw-3d'), btn3d = stage.querySelector('.draw-3d-toggle');
+  st.show3d = window.matchMedia?.('(min-width: 700px)').matches ?? true;
+  try { const v = localStorage.getItem('dicemaster.draw3d'); if (v != null) st.show3d = v === '1'; } catch {}
+  let mini = null, lookedAt = null, lastPreview = 0, previewTimer = 0;
+  const decalCanvases = new Map();
+  function updatePreview() {
+    previewTimer = 0;
+    box3d.hidden = !st.show3d; btn3d.setAttribute('aria-pressed', String(!!st.show3d)); btn3d.classList.toggle('on', !!st.show3d);
+    if (!st.show3d || !geo || !active) return;
+    const s = ctx.state();
+    if (!s.result?.positions) return;
+    if (!mini) mini = createMiniPreview(box3d);
+    mini.setDie(s.result, s);
+    if (st.mode === 'draw') {
+      const N = 256;
+      mini.setDecals(geo.drawable.map((fi) => {
+        let c = decalCanvases.get(fi);
+        if (!c) { c = document.createElement('canvas'); c.width = c.height = N; decalCanvases.set(fi, c); }
+        const V = viewFor(fi, N, N, 0.01), M = V.M;
+        const g = c.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, N, N);
+        paintFace(g, 1, fi, M, { decal: true });
+        return { face: geo.faces[fi], canvas: c, uv: (x, y) => [(M.a * x + M.c * y + M.e) / N, 1 - (M.b * x + M.d * y + M.f) / N] };
+      }));
+    } else mini.setDecals([]);
+    const f = geo.faces[st.sel];
+    if (f && lookedAt !== `${st.sel}|${geo.faces.length}`) { lookedAt = `${st.sel}|${geo.faces.length}`; mini.lookAt(f.normal, f.v); }
+    lastPreview = performance.now();
+  }
+  /** Redraw the 3D view soon (at most ~10 times a second while drawing). */
+  function schedulePreview() {
+    if (!st.show3d || previewTimer) return;
+    const wait = Math.max(0, 100 - (performance.now() - lastPreview));
+    previewTimer = setTimeout(() => requestAnimationFrame(updatePreview), wait);
+  }
+  btn3d.onclick = () => { st.show3d = !st.show3d; try { localStorage.setItem('dicemaster.draw3d', st.show3d ? '1' : '0'); } catch {} lookedAt = null; updatePreview(); };
+  box3d.querySelector('.draw-3d-face').onclick = () => { lookedAt = null; updatePreview(); };
 
   const viewBtns = stage.querySelectorAll('.draw-view button');
   for (const b of viewBtns) b.onclick = () => { st.view = b.dataset.v; try { localStorage.setItem('dicemaster.drawView', st.view); } catch {} renderAll({ panel: false }); };
@@ -539,6 +584,7 @@ export function createDrawPage(ctx) {
     canvas.style.cursor = st.mode === 'picture' ? (st.drag ? 'grabbing' : 'grab') : 'crosshair';
     if (!geo || st.sel == null) { view = null; return; }
     view = st.view === 'net' ? renderNet(canvas) : renderFace(canvas, st.sel, { big: true });
+    schedulePreview();
   }
   function renderStrip() {
     strip.innerHTML = '';

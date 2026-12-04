@@ -79,6 +79,11 @@ function build(wasm, settings, font) {
 
 const yieldToQueue = () => new Promise((r) => setTimeout(r, 0));
 
+// How long each die's last full build took, to spot slow picture builds.
+const lastMs = new Map();
+const hasPictures = (st) => !!(st.projection?.id || Object.values(st.faceOverrides || {}).some((o) => o?.relief?.id));
+const COARSE_AFTER_MS = 1500;
+
 self.onmessage = async (e) => {
   // jobs: every die in the set (used for matching sizes); build: ids to
   // actually build (defaults to all).
@@ -108,26 +113,42 @@ self.onmessage = async (e) => {
       if (id < latest) return; // superseded
       const settings = { ...job.settings, setScale };
       const key = `${job.fontKey}|${JSON.stringify(settings)}`;
+      const post = (res, cached, extra = {}) => {
+        // Post copies: cached buffers must stay usable for the next request.
+        const out = {
+          ...res,
+          positions: res.positions.slice(), indices: res.indices.slice(), triLabel: res.triLabel.slice(),
+          core: res.core ? { ...res.core, positions: res.core.positions.slice(), indices: res.core.indices.slice() } : null,
+          overlays: { regions: res.overlays.regions.slice(), boxes: res.overlays.boxes.slice() },
+          stats: { ...res.stats, cached },
+        };
+        self.postMessage({ id, ok: true, kind: 'die', dieId: job.dieId, setScale, ...extra, ...out },
+          [out.positions.buffer, out.indices.buffer, out.triLabel.buffer, out.overlays.regions.buffer, out.overlays.boxes.buffer,
+            ...(out.core ? [out.core.positions.buffer, out.core.indices.buffer] : [])]);
+      };
       let res = cache.get(key);
       const cached = !!res;
       if (!res) {
+        // Pictures with fine detail can take a while: show a coarse version first.
+        const prev = lastMs.get(job.dieId) || 0;
+        if (hasPictures(settings) && prev > COARSE_AFTER_MS) {
+          const res0 = settings.reliefRes || 0.2;
+          const coarse = { ...settings, reliefRes: Math.min(0.6, res0 * 3) };
+          const ckey = `${job.fontKey}|${JSON.stringify(coarse)}`;
+          let cres = cache.get(ckey);
+          if (!cres) { cres = build(wasm, coarse, fontOf(job)); cache.set(ckey, cres); if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value); }
+          post(cres, false, { coarse: true, expectMs: prev });
+          await yieldToQueue();
+          if (id < latest) return; // superseded while the coarse one was built
+        }
         res = build(wasm, settings, fontOf(job));
+        lastMs.set(job.dieId, res.stats.ms);
         cache.set(key, res);
         if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
       } else {
         cache.delete(key); cache.set(key, res); // refresh LRU position
       }
-      // Post copies: cached buffers must stay usable for the next request.
-      const out = {
-        ...res,
-        positions: res.positions.slice(), indices: res.indices.slice(), triLabel: res.triLabel.slice(),
-        core: res.core ? { ...res.core, positions: res.core.positions.slice(), indices: res.core.indices.slice() } : null,
-        overlays: { regions: res.overlays.regions.slice(), boxes: res.overlays.boxes.slice() },
-        stats: { ...res.stats, cached },
-      };
-      self.postMessage({ id, ok: true, kind: 'die', dieId: job.dieId, setScale, ...out },
-        [out.positions.buffer, out.indices.buffer, out.triLabel.buffer, out.overlays.regions.buffer, out.overlays.boxes.buffer,
-          ...(out.core ? [out.core.positions.buffer, out.core.indices.buffer] : [])]);
+      post(res, cached);
     }
     self.postMessage({ id, ok: true, kind: 'done', setScale });
   } catch (err) {

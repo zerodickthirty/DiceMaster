@@ -32,7 +32,7 @@ Cut a photo or picture into chosen faces with varying depth, like a lithophane: 
 - On the **Graphics** page (formerly Draw), switch to **Pictures**, add a picture, and click faces (in the strip, or in the Unfolded view) to choose which show it. The face editor's **Add a Picture to This Face…** and the Surface tab's **Picture Relief** section jump straight there. Each face can have its own picture, or use **Use on Every Numbered Face**. Picture changes go on the die straight away (no Apply needed).
 - **Number:** *Number on top* fills the face around the number, leaving a small uncut gap so the number stays readable; *Picture only* shows the picture instead of the number.
 - Per face: depth, contrast, **invert** (light parts deeper, for a backlit lithophane in translucent resin), **Fill face** or **Whole picture**, turn, zoom, space around the number and distance from the edge.
-- **Picture detail** sets the spacing of height samples (0.2 mm by default). Pictures are always cut in, even on embossed dice, and are kept clear of sharp edges like everything else. Only the faces next to a deep picture are affected.
+- **Picture detail** sets the spacing of height samples (0.2 mm by default). Fine detail on many faces can take several seconds to build: once a die's last build took more than about 1.5 s, changes first show a quick version with coarser picture detail, then the full one, and the status line says roughly how long it will take. Pictures are always cut in, even on embossed dice, and are kept clear of sharp edges like everything else. Only the faces next to a deep picture are affected.
 - Pictures on only some faces remove material from those faces, so the die may roll slightly unevenly; you're warned when that's the case.
 
 ![The Graphics page in Pictures mode: a picture on a D6 face around its number](docs/images/picture-relief.png)
@@ -70,6 +70,10 @@ The **Graphics** page (switch at the top of the panel), in **Drawing** mode, sho
 ![A D20 with a vine template, rotated stars and text, applied](docs/images/drawing-tools.png)
 
 - **Strokes go on: Only where I draw** engraves a stroke just where you put it instead of copying it. In the Unfolded view these strokes can carry on across edges onto neighbouring faces, like a vine wrapping round the die. They work alongside the copied drawing, aren't affected by a face's turn or mirror, and still go on faces left blank.
+- **3D view:** the box at the top right (toggle it with **3D**) shows the die in 3D with your drawing on its faces as you draw, before you Apply. Drag to turn it; ⟲ turns back to the selected face.
+
+![Drawing tools and the live 3D view on the Graphics page](docs/images/draw-3d.png)
+
 - **Unfolded** (top left of the drawing) lays the whole die out flat, so you can see how the copies sit next to each other. Draw on any face there and every face updates; the face you draw on becomes the selected one.
 - **Drawing depth** (under *On the die*) cuts the drawing deeper or shallower than the numbers, or leave **Same depth as the numbers** ticked. On sharp edges, deeper cuts keep the drawing and the numbers on neighbouring faces a little further from the edge, so the numbers can get slightly smaller.
 

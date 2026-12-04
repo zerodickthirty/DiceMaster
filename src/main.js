@@ -322,13 +322,16 @@ function requestBuild({ all = false } = {}) {
   const build = buildAll
     ? [settings.activeDie, ...settings.dice.map((d) => d.id).filter((x) => x !== settings.activeDie)]
     : [settings.activeDie];
-  setStatus('busy', buildAll && settings.dice.length > 1 ? `Building ${settings.dice.length} dice…` : 'Building…');
+  const slow = build.reduce((t, d) => t + (buildMs.get(d) || 0), 0);
+  const eta = slow > 1500 ? ` (about ${Math.round(slow / 1000)} s, judging by last time)` : '';
+  setStatus('busy', (buildAll && settings.dice.length > 1 ? `Building ${settings.dice.length} dice…` : 'Building…') + eta);
   const msg = { id, jobs, build, fontBuffers: {}, matchSet: settings.matchSet };
   for (const k of keys) if (!sentFonts.has(k)) { msg.fontBuffers[k] = fontBuffers.get(k).slice(0); sentFonts.add(k); }
   worker.postMessage(msg);
   return new Promise((resolve) => doneWaiters.set(id, resolve));
 }
 let debounce = 0;
+const buildMs = new Map(); // die id -> ms its last full build took
 function rebuild() { save(); clearTimeout(debounce); debounce = setTimeout(requestBuild, 90); }
 
 worker.onmessage = (e) => {
@@ -350,6 +353,8 @@ worker.onmessage = (e) => {
   if (!entry) return;
   results.set(r.dieId, r);
   viewer.setDie(r.dieId, r, dieName(entry));
+  if (!r.coarse && !r.stats?.cached) buildMs.set(r.dieId, r.stats.ms);
+
   if (r.dieId === settings.activeDie) {
     if (settleNudges && r.id === reqId) {
       // A drag past the margin is held at the edge; keep the stored offset
@@ -380,7 +385,8 @@ worker.onmessage = (e) => {
     if (drawPage?.active) drawPage.refresh({ soft: true });
   }
   renderBalance();
-  showStatus();
+  if (r.coarse && r.dieId === settings.activeDie) setStatus('busy', `Quick preview with coarse picture detail. Building full detail (about ${Math.max(1, Math.round(r.expectMs / 1000))} s)…`);
+  else showStatus();
 };
 worker.onerror = (e) => setStatus('err', e.message || 'Worker failed');
 
