@@ -224,6 +224,59 @@ export function centerOfMass(positions, indices) {
   return V ? c.map((x) => x / V) : [0, 0, 0];
 }
 
+/** Solid angle of a planar polygon (3D points) seen from point p. */
+function solidAngle(poly, p) {
+  let omega = 0;
+  const a = v3.sub(poly[0], p), la = Math.hypot(...a);
+  for (let i = 1; i < poly.length - 1; i++) {
+    const b = v3.sub(poly[i], p), c = v3.sub(poly[i + 1], p);
+    const lb = Math.hypot(...b), lc = Math.hypot(...c);
+    const num = v3.dot(a, v3.cross(b, c));
+    const den = la * lb * lc + v3.dot(a, b) * lc + v3.dot(a, c) * lb + v3.dot(b, c) * la;
+    omega += 2 * Math.atan2(num, den);
+  }
+  return Math.abs(omega);
+}
+
+/**
+ * How likely each number is to come up, before and after the numbers moved
+ * the centre of mass. Standard static model for loaded dice: a die settles on
+ * a face with probability equal to that face's share of the solid angle seen
+ * from the centre of mass. The roll is the face pointing up (the most
+ * opposite face); on a D4 it's read from the face that's down. Unnumbered
+ * faces (crystal tips, barrel ends) count as rerolls.
+ * Returns [{ name, fair, p }] sorted by name order, or null.
+ */
+export function rollOdds(die, settings, names, fairCom, com) {
+  const faces = die.faces;
+  if (!faces?.length || !faces.every((f) => f.verts3?.length >= 3)) return null;
+  const readDown = settings.type === 'd4';
+  // Faces that read when face i is down: the most opposite one, or the tied
+  // most-opposite ones (odd prisms) sharing it equally.
+  const up = faces.map((f, i) => {
+    if (readDown) return [i];
+    const d = faces.map((g) => v3.dot(f.normal, g.normal));
+    const min = Math.min(...d);
+    return d.map((x, j) => j).filter((j) => d[j] <= min + 1e-6);
+  });
+  const share = (p) => {
+    const byName = new Map();
+    faces.forEach((f, i) => {
+      const x = solidAngle(f.verts3, p) / up[i].length;
+      for (const j of up[i]) {
+        const n = names[j];
+        if (n == null || /^T\d+$/.test(n)) continue; // tip faces: reroll
+        byName.set(n, (byName.get(n) || 0) + x);
+      }
+    });
+    const total = [...byName.values()].reduce((s, x) => s + x, 0);
+    return total > 0 ? new Map([...byName].map(([n, x]) => [n, x / total])) : null;
+  };
+  const fair = share(fairCom), now = share(com);
+  if (!fair || !now) return null;
+  return [...fair.keys()].map((name) => ({ name, fair: fair.get(name), p: now.get(name) }));
+}
+
 /** Core geometry for a die: how far in it sits (t) and its edge radius. */
 export function corePlan(die, settings) {
   const c = { ...DEFAULT_SETTINGS.core, ...(settings.core || {}) };
@@ -820,6 +873,7 @@ export function buildDieMesh(wasm, settings, font) {
     stats.balance = {
       offset, vector: off, leanFace: lean >= 0 && offset > 1e-6 ? plan.faceNames[lean] : null,
       depths: plan.balance,
+      odds: rollOdds(die, settings, plan.faceNames, bodyCom, com),
     };
     return {
       positions: mesh.vertProperties.slice(), // numProp is 3: plain xyz

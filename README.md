@@ -239,6 +239,14 @@ volume** cuts faces with more ink (like "20") a little shallower and faces with 
 
 ![Balance report](docs/images/balance.png)
 
+A second line names the number most likely to come up and the one least likely, with how much more or
+less often than a fair die. **All numbers** opens the full list with a bar for each. The estimate uses
+the usual model for weighted dice: the die settles on a face in proportion to how much of the view from
+its centre of mass that face fills, and the number read is the face on top (or, on a D4, the face that is
+down). Unnumbered faces such as crystal tips count as rerolls.
+
+![Number odds](docs/images/balance-odds.png)
+
 ### Undo, share links and pictures
 - **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. Hover them to see what they'll undo or redo.
 - **History:** the ☰ button lists every change by name (for example *Depth: 0.6 → 1.2* or *D6 #1: Face 6 text*); click one to jump straight back to it. Steps after it stay in the list (greyed) until you make a new change, so you can jump forward again.

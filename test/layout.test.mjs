@@ -3,7 +3,7 @@ import Module from 'manifold-3d';
 import { parse } from 'opentype.js/dist/opentype.mjs';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { planLabels, labelOutlines, buildDieMesh, DEFAULT_SETTINGS } from '../src/core/build.js';
+import { planLabels, labelOutlines, buildDieMesh, DEFAULT_SETTINGS, rollOdds } from '../src/core/build.js';
 import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/core/layout.js';
 import { DICE, buildDie } from '../src/core/dice.js';
 import { draftedSolid } from '../src/core/draft.js';
@@ -730,6 +730,23 @@ test('font files: plain font gives one named face; WOFF2 gets a clear error', ()
   assert.match(faces[0].fullName, /Roboto Condensed/);
   const w2 = new Uint8Array(64); w2.set([0x77, 0x4f, 0x46, 0x32]);
   assert.throws(() => ff(w2.buffer), /WOFF2/);
+});
+
+test('roll odds: fair die is even; a heavy face makes its opposite number likelier', () => {
+  const die = buildDie('d6', { size: 16 });
+  const names = die.faces.map((_, i) => String(i + 1));
+  const fair = rollOdds(die, { type: 'd6' }, names, [0, 0, 0], [0, 0, 0]);
+  for (const o of fair) assert.ok(Math.abs(o.fair - 1 / 6) < 1e-9 && Math.abs(o.p - o.fair) < 1e-12);
+  const heavy = 0, opp = die.faces[0].opposite;
+  const odds = rollOdds(die, { type: 'd6' }, names, [0, 0, 0], die.faces[heavy].normal.map((x) => x * 0.05));
+  const by = Object.fromEntries(odds.map((o) => [o.name, o.p]));
+  assert.ok(by[names[opp]] > 1 / 6 && by[names[heavy]] < 1 / 6);
+  assert.ok(Math.abs(odds.reduce((s, o) => s + o.p, 0) - 1) < 1e-12);
+  // D4 reads the face that's down: the heavy face's own number.
+  const d4 = buildDie('d4', { size: 20 });
+  const n4 = ['1', '2', '3', '4'];
+  const o4 = rollOdds(d4, { type: 'd4' }, n4, [0, 0, 0], d4.faces[0].normal.map((x) => x * 0.05));
+  assert.equal(o4.reduce((a, b) => (b.p > a.p ? b : a)).name, '1');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

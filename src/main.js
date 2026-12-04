@@ -2320,9 +2320,25 @@ function balanceRating(offset, size) {
 }
 
 /** Centre-of-mass report for the dice built so far. */
+/** Second balance line: which numbers come up more or less often. */
+function oddsLine(odds, id = '', open = false) {
+  if (!odds?.length) return '';
+  const rows = odds.map((o) => ({ ...o, rel: o.p / o.fair - 1 }));
+  const pct = (x) => `${Math.abs(100 * x) < 0.01 ? '<0.01' : Math.abs(100 * x).toFixed(2)}%`;
+  const hi = Math.max(...rows.map((r) => r.rel)), lo = Math.min(...rows.map((r) => r.rel));
+  if (hi - lo < 1e-4) return '<div class="odds">Every number equally likely (within 0.01%).</div>';
+  const names = (v) => rows.filter((r) => Math.abs(r.rel - v) < 1e-7).map((r) => `<strong>${escapeHtml(r.name)}</strong>`).join(', ');
+  const sorted = [...rows].sort((a, b) => b.rel - a.rel);
+  const span = Math.max(hi, -lo) || 1;
+  const list = sorted.map((r) => `<li><span class="on">${escapeHtml(r.name)}</span><span class="bar"><i class="${r.rel >= 0 ? 'up' : 'down'}" style="width:${(50 * Math.abs(r.rel) / span).toFixed(1)}%"></i></span><span>${r.rel >= 0 ? '+' : '−'}${pct(r.rel)}</span><span class="muted">${(100 * r.p).toFixed(3)}%</span></li>`).join('');
+  return `<div class="odds">Most likely: ${names(hi)} (${pct(hi)} more often than fair) · least likely: ${names(lo)} (${pct(lo)} less often)</div>`
+    + `<details class="odds-all" data-die="${escapeHtml(id)}"${open ? ' open' : ''}><summary>All numbers</summary><ul>${list}</ul></details>`;
+}
+
 function renderBalance() {
   const el = document.getElementById('balanceReport');
   if (!el) return;
+  const openOdds = new Set([...el.querySelectorAll('details.odds-all[open]')].map((x) => x.dataset.die));
   const rows = [];
   const list = settings.viewMode === 'set' ? settings.dice : [activeEntry()];
   for (const d of list) {
@@ -2334,10 +2350,10 @@ function renderBalance() {
     const um = b.offset * 1000;
     const lean = b.leanFace && um >= 1 ? `, heavy toward face ${escapeHtml(b.leanFace)}` : '';
     const depths = b.depths ? ` · depths ${b.depths.min.toFixed(2)}–${b.depths.max.toFixed(2)} mm${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}` : '';
-    rows.push(`<li><span class="badge ${cls}">${word}</span> <strong>${escapeHtml(dieName(d))}</strong>: centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}${depths}</li>`);
+    rows.push(`<li><span class="badge ${cls}">${word}</span> <strong>${escapeHtml(dieName(d))}</strong>: centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}${depths}${oddsLine(b.odds, d.id, openOdds.has(String(d.id)))}</li>`);
   }
   el.innerHTML = rows.length
-    ? `<ul class="balance-list">${rows.join('')}</ul><p class="muted small">Measured on the finished mesh, against the same die without numbers, assuming solid material. Under 0.1% of the die's size is far smaller than the effect of print layer lines or resin shrinkage.</p>`
+    ? `<ul class="balance-list">${rows.join('')}</ul><p class="muted small">Measured on the finished mesh, against the same die without numbers, assuming solid material. Under 0.1% of the die's size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice (a die settles on a face in proportion to how much of the view from its centre of mass that face fills); real rolls also depend on the table, the throw and edge wear.</p>`
     : '<p class="muted small">Builds in progress…</p>';
 }
 
