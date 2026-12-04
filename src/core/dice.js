@@ -200,7 +200,7 @@ export const DICE = {
     verts: icosaVerts,
   },
   d20spin: {
-    // Life-counter style: consecutive numbers sit on neighbouring faces.
+    // Life-counter style: consecutive numbers sit on neighboring faces.
     name: 'D20 Spindown', short: 'D20 Spindown', sides: 20, sizeMeaning: 'distance across faces',
     defaultSize: 20, upMode: 'vertex', numbering: 'spindown',
     verts: icosaVerts,
@@ -432,7 +432,7 @@ export function buildDie(type, opts = {}) {
 }
 
 /**
- * Chamfered (bevelled) edges: each edge is cut by a plane passing c mm in
+ * Chamfered (beveled) edges: each edge is cut by a plane passing c mm in
  * from the edge on both of its faces. The die becomes the intersection of
  * all face and edge planes; each face's flat area is its trimmed polygon.
  */
@@ -447,7 +447,7 @@ function applyChamfer(die, c) {
     for (let i = 0; i < p.length; i++) {
       const a = p[i], b = p[(i + 1) % p.length];
       const e = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(e[0], e[1]);
-      r = Math.min(r, Math.abs(a[0] * e[1] - a[1] * e[0]) / l); // distance from face centre to edge line
+      r = Math.min(r, Math.abs(a[0] * e[1] - a[1] * e[0]) / l); // distance from face center to edge line
     }
     return r;
   })) * 0.6;
@@ -517,7 +517,7 @@ export function defaultLabels(die) {
       : [...Array(n).keys()].map((i) => String(i + 1));
   const labels = new Array(n).fill(null);
   if (die.def.numbering === 'spindown') {
-    // 20 on top, counting down along a path of neighbouring faces.
+    // 20 on top, counting down along a path of neighboring faces.
     spindownOrder(faces).forEach((fi, k) => { labels[fi] = values[n - 1 - k]; });
     return labels;
   }
@@ -566,9 +566,9 @@ export function defaultLabels(die) {
 }
 
 /**
- * Faces in spindown order: a route through edge-sharing neighbours that
+ * Faces in spindown order: a route through edge-sharing neighbors that
  * visits every face once, starting at the top face. A closed route (last
- * face next to the first, so 1 sits beside 20) is preferred. Neighbours are
+ * face next to the first, so 1 sits beside 20) is preferred. Neighbors are
  * tried top-down and then around, which gives an orderly spiral.
  */
 export function spindownOrder(faces) {

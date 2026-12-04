@@ -5,7 +5,7 @@
  * Die" traces it into outlines that the main tool engraves.
  *
  * Coordinates: the drawing lives in a shared space measured in face radii
- * (R = centre of a face's flat area to its nearest edge), so one drawing
+ * (R = center of a face's flat area to its nearest edge), so one drawing
  * fits faces of any size. On face f a point p lands at
  *   c_f + R_f · Rot(rot_f) · Mirror_f · p      (face 2D frame, v = up).
  */
@@ -15,7 +15,7 @@ import { faceDrawFrame, drawingHas } from './core/build.js';
 import { insetPolygon } from './core/layout.js';
 import { DICE } from './core/dice.js';
 import { unfold, faceAdjacency, hinge } from './core/net.js';
-import { reliefOf, reliefPlacement, greyFor, faceRelief, projectionOf, projectionFrame, projectionPlacement, facesViewer } from './core/relief.js';
+import { reliefOf, reliefPlacement, grayFor, faceRelief, projectionOf, projectionFrame, projectionPlacement, facesViewer } from './core/relief.js';
 
 const TRACE_PX = 1024;
 
@@ -79,18 +79,18 @@ export function createDrawPage(ctx) {
   };
 
   // Strokes drawn "only where I draw": points are [face, x, y] relative to
-  // that face (centre c, radius R) and are never copied or turned.
+  // that face (center c, radius R) and are never copied or turned.
   const hingeOf = (f, g) => {
     const k = `${f},${g}`;
     if (!geo.hinges.has(k)) geo.hinges.set(k, hinge(geo.faces, geo.adj, f, g));
     return geo.hinges.get(k);
   };
-  /** The parts of free strokes that touch face f, in f's mm frame (neighbours folded flat onto f). */
+  /** The parts of free strokes that touch face f, in f's mm frame (neighbors folded flat onto f). */
   function freePieces(f, strokes) {
     const out = [];
     for (const s of strokes) {
       if (s.fill) {
-        // Filled shapes and text sit on the face they were put on; neighbours see them folded flat.
+        // Filled shapes and text sit on the face they were put on; neighbors see them folded flat.
         const rings = (s.rings || [s.pts]).map((r) => r.map(([g, x, y]) => {
           const fr = geo.frames[g];
           if (!fr) return null;
@@ -105,7 +105,7 @@ export function createDrawPage(ctx) {
       if (!s.pts.length) continue;
       const w = s.w * (geo.frames[s.pts[0][0]]?.R || 1);
       let run = [], prev = null, on = false;
-      // Keep only runs that actually reach f (neighbours' bits just over the edge are trimmed anyway).
+      // Keep only runs that actually reach f (neighbors' bits just over the edge are trimmed anyway).
       const flush = () => { if (run.length && on) out.push({ tool: s.tool, w, pts: run }); run = []; on = false; };
       for (const [g, x, y, sc] of s.pts) {
         const fr = geo.frames[g];
@@ -284,11 +284,11 @@ export function createDrawPage(ctx) {
     if (c) return c;
     c = document.createElement('canvas'); c.width = pic.w; c.height = pic.h;
     const g = c.getContext('2d'); const im = g.createImageData(pic.w, pic.h);
-    const grey = greyFor(pic, r.soften);
+    const gray = grayFor(pic, r.soften);
     const n = parseInt((ink || '#1f2a44').slice(1), 16);
     const k = Math.max(0.1, r.contrast || 1);
     for (let i = 0; i < pic.w * pic.h; i++) {
-      const lum = grey[i] / 255;
+      const lum = gray[i] / 255;
       let dark = r.invert ? lum : 1 - lum;
       dark = Math.min(1, Math.max(0, (dark - 0.5) * k + 0.5));
       im.data[i * 4] = (n >> 16) & 255; im.data[i * 4 + 1] = (n >> 8) & 255; im.data[i * 4 + 2] = n & 255; im.data[i * 4 + 3] = Math.round(dark * 235);
@@ -351,7 +351,7 @@ export function createDrawPage(ctx) {
     const p = projectionOf(s);
     return p && geo ? projectionFrame(geo.faces, p, s.pictures[p.id]) : null;
   }
-  /** Starting faces for a new projection: the selected face and neighbours that face roughly the same way (or a corner). */
+  /** Starting faces for a new projection: the selected face and neighbors that face roughly the same way (or a corner). */
   function suggestFaces() {
     computeGeo();
     if (!geo || st.sel == null) return [];
@@ -459,7 +459,7 @@ export function createDrawPage(ctx) {
     const N = { a: k, b: 0, c: 0, d: -k, e: S.w / 2 - ((x0 + x1) / 2) * k, f: top + (S.h - top) / 2 + ((y0 + y1) / 2) * k };
     const P = (fi) => (net.T[fi] ? compose(N, net.T[fi]) : null);
     const g = S.g;
-    // Whole faces (incl. rounded/bevelled rim) as the paper the net is cut from.
+    // Whole faces (incl. rounded/beveled rim) as the paper the net is cut from.
     for (let fi = 0; fi < geo.faces.length; fi++) {
       const Pf = P(fi), poly = geo.faces[fi].poly;
       if (!Pf || !poly) continue;
@@ -614,7 +614,7 @@ export function createDrawPage(ctx) {
     return apply2(invert(fwd(fi)), mm);
   };
   const mirrorShared = (p) => {
-    // Mirror left/right about the selected face's centre line (as seen on that face).
+    // Mirror left/right about the selected face's center line (as seen on that face).
     const F = fwd(st.sel);
     const q = apply2(F, p);
     const c = geo.frames[st.sel].c;
@@ -640,7 +640,7 @@ export function createDrawPage(ctx) {
   const mmAt = (e, fi) => apply2(invert(view.P(fi)), pxOf(e));
   const pxPerMm = (fi) => { const P = view.P(fi); return Math.sqrt(Math.abs(P.a * P.d - P.b * P.c)); };
   const freeOfMm = (fi, q) => { const fr = geo.frames[fi]; return [fi, (q[0] - fr.c[0]) / fr.R, (q[1] - fr.c[1]) / fr.R]; };
-  /** Snap to the face's centre, corners or edge midpoints when within ~10 px. */
+  /** Snap to the face's center, corners or edge midpoints when within ~10 px. */
   function snapMm(fi, q) {
     if (!st.snap || !geo.faces[fi]?.flat) return q;
     const flat = geo.faces[fi].flat;
@@ -650,7 +650,7 @@ export function createDrawPage(ctx) {
     for (const k of cands) { const dd = Math.hypot(k[0] - q[0], k[1] - q[1]); if (dd < bd) { bd = dd; best = k; } }
     return best ? [best[0], best[1]] : q;
   }
-  /** Extra copies drawn as you draw (shared space, about the face centre). */
+  /** Extra copies drawn as you draw (shared space, about the face center). */
   function symTransforms() {
     if (st.where === 'here' || st.sym === 'none') return [];
     const n = Math.max(2, Math.round(st.folds) || 2);
@@ -678,7 +678,7 @@ export function createDrawPage(ctx) {
       const c = [a[0] + w / 2, a[1] + h / 2];
       return Array.from({ length: 65 }, (_, i) => { const t = (i / 64) * 2 * Math.PI; return [c[0] + (Math.abs(w) / 2) * Math.cos(t), c[1] + (Math.abs(h) / 2) * Math.sin(t)]; });
     }
-    // Polygon / star: centred where you pressed, a corner where you let go.
+    // Polygon / star: centered where you pressed, a corner where you let go.
     const n = Math.max(3, Math.round(st.sides) || 5), R = Math.hypot(b[0] - a[0], b[1] - a[1]);
     let a0 = Math.atan2(b[1] - a[1], b[0] - a[0]);
     if (shift) a0 = Math.round(a0 / step) * step;
@@ -686,7 +686,7 @@ export function createDrawPage(ctx) {
     for (let i = 0; i <= m; i++) { const r = kind === 'star' && i % 2 ? R * st.inner : R, t = a0 + ((i % m) * 2 * Math.PI) / m; pts.push([a[0] + r * Math.cos(t), a[1] + r * Math.sin(t)]); }
     return pts;
   }
-  /** Text outlines (face mm, centred on 0,0, y up), cap height size mm. */
+  /** Text outlines (face mm, centered on 0,0, y up), cap height size mm. */
   function textRings(text, size) {
     const font = ctx.font?.();
     if (!font || !text.trim()) return [];
@@ -787,7 +787,7 @@ export function createDrawPage(ctx) {
     d.strokes[st.picked] = mapStroke(M.orig, ([x, y]) => [r4(x + ds[0]), r4(y + ds[1])], ([x, y]) => [r4(x + dmm[0] / R), r4(y + dmm[1] / R)]);
     drawBig();
   }
-  /** Turn (degrees) and/or scale the picked stroke about its own centre. */
+  /** Turn (degrees) and/or scale the picked stroke about its own center. */
   function transformPicked(deg, k) {
     const d = draft(), x = d?.strokes[st.picked];
     if (!x) return;
@@ -1055,7 +1055,7 @@ export function createDrawPage(ctx) {
       const kids = [];
       if (st.tool === 'shape') {
         kids.push(ui.seg(st, 'shape', [['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['poly', 'Polygon'], ['star', 'Star']], { label: 'Shape', onChange: () => renderToolOpts(),
-          hint: 'Drag on the face. Rectangle and ellipse: corner to corner. Polygon and star: from the centre out to a corner. Hold Shift for squares, circles and 15° steps.' }));
+          hint: 'Drag on the face. Rectangle and ellipse: corner to corner. Polygon and star: from the center out to a corner. Hold Shift for squares, circles and 15° steps.' }));
         if (st.shape === 'poly' || st.shape === 'star') kids.push(ui.num(st, 'sides', { label: st.shape === 'star' ? 'Points' : 'Sides', min: 3, max: 12, step: 1, unit: '', onChange: () => {} }));
         if (st.shape === 'star') kids.push(ui.num(st, 'inner', { label: 'Inner size', min: 0.15, max: 0.9, step: 0.05, unit: '×', onChange: () => {} }));
         kids.push(ui.check(st, 'fill', { label: 'Filled', onChange: () => {} }));
@@ -1064,7 +1064,7 @@ export function createDrawPage(ctx) {
         const inp = document.createElement('input');
         inp.type = 'text'; inp.value = st.text; inp.maxLength = 40;
         inp.oninput = () => { st.text = inp.value; };
-        kids.push(ui.field('Text', inp, 'Click the face to place it, centred where you click. It uses this die\'s font.'),
+        kids.push(ui.field('Text', inp, 'Click the face to place it, centered where you click. It uses this die\'s font.'),
           ui.num(st, 'textSize', { label: 'Height', min: 0.8, max: 12, step: 0.1, unit: 'mm', onChange: () => {}, hint: 'Height of capital letters.' }));
       }
       if (st.tool === 'select') {
@@ -1083,7 +1083,7 @@ export function createDrawPage(ctx) {
       if (!st.folds) st.folds = geo ? faceSides() : 3;
       symBox.replaceChildren(
         ui.seg(st, 'sym', [['none', 'Off'], ['mirror', 'Mirror'], ['rot', 'Rotate'], ['both', 'Both']], { label: 'Symmetry', onChange: () => renderSym(),
-          hint: 'Copies what you draw as you draw it, about the face centre.\nMirror: left/right.\nRotate: turned copies, evenly spaced (set how many).\nBoth: turned copies of the drawing and its mirror image.' }),
+          hint: 'Copies what you draw as you draw it, about the face center.\nMirror: left/right.\nRotate: turned copies, evenly spaced (set how many).\nBoth: turned copies of the drawing and its mirror image.' }),
         ...(st.sym === 'rot' || st.sym === 'both' ? [ui.num(st, 'folds', { label: 'Copies around', min: 2, max: 12, step: 1, unit: '', onChange: () => {}, hint: 'Starts at the number of sides of the face.' })] : []),
       );
     };
@@ -1092,10 +1092,10 @@ export function createDrawPage(ctx) {
       ui.seg(st, 'tool', [['pen', 'Pen'], ['line', 'Line'], ['shape', 'Shape'], ['text', 'Text'], ['erase', 'Eraser'], ['select', 'Select']], { label: 'Tool', onChange: () => { if (st.tool !== 'select') st.picked = null; renderPanel(); drawBig(); } }),
       toolOpts,
       ui.seg(st, 'where', [['all', 'Every face'], ['here', 'Only where I draw']], { label: 'Strokes go on', onChange: () => renderPanel(),
-        hint: 'Every face: what you draw is copied to every numbered face (turned or mirrored per face).\nOnly where I draw: the stroke is engraved just where you put it, and in the Unfolded view it can carry on across edges onto neighbouring faces. Turning or mirroring a face doesn\'t move these strokes.' }),
+        hint: 'Every face: what you draw is copied to every numbered face (turned or mirrored per face).\nOnly where I draw: the stroke is engraved just where you put it, and in the Unfolded view it can carry on across edges onto neighboring faces. Turning or mirroring a face doesn\'t move these strokes.' }),
       symBox,
-      ui.check(st, 'snap', { label: 'Snap to centre, corners and edge middles', onChange: () => {},
-        hint: 'Points within a few pixels of the face centre, a corner or the middle of an edge jump onto it: handy for lines, shapes and text.' }),
+      ui.check(st, 'snap', { label: 'Snap to center, corners and edge middles', onChange: () => {},
+        hint: 'Points within a few pixels of the face center, a corner or the middle of an edge jump onto it: handy for lines, shapes and text.' }),
       ui.check(st, 'pressure', { label: 'Pen pressure changes width', onChange: () => {},
         hint: 'With a stylus (e.g. Apple Pencil or a drawing tablet), pressing harder draws wider, up to twice the set width. A mouse or finger always draws at the set width.' }),
     );
@@ -1155,14 +1155,14 @@ export function createDrawPage(ctx) {
       turns.className = 'row-btns';
       const norm = (a) => { a = ((a % 360) + 540) % 360 - 180; return Math.round(a * 100) / 100; };
       turns.append(
-        btn(`⟲ ${Math.round(step)}°`, () => set({ rot: norm(t.rot + step) }), 'Turn this face\'s copy anticlockwise'),
+        btn(`⟲ ${Math.round(step)}°`, () => set({ rot: norm(t.rot + step) }), 'Turn this face\'s copy counterclockwise'),
         btn(`⟳ ${Math.round(step)}°`, () => set({ rot: norm(t.rot - step) }), 'Turn this face\'s copy clockwise'),
         btn('⇋ Mirror', () => set({ mirror: !t.mirror }), 'Flip this face\'s copy left to right'),
       );
       if (t.mirror) turns.lastChild.classList.add('primary');
       bF.append(head, turns,
         ui.num(t, 'rot', { label: 'Turn', min: -180, max: 180, step: 1, unit: '°', onChange: () => set({ rot: norm(t.rot) }),
-          hint: 'Anticlockwise, as you look at the face. The buttons turn by one side of the face.' }),
+          hint: 'Counterclockwise, as you look at the face. The buttons turn by one side of the face.' }),
         ui.check(t, 'off', { label: 'Leave this face blank', onChange: () => set({ off: t.off }) }),
       );
       const all = document.createElement('div');
@@ -1221,7 +1221,7 @@ export function createDrawPage(ctx) {
       const S = ctx.state();
       const why = S.border && S.border !== 'none'
         ? 'The face border and its space to the numbers'
-        : 'On sharp edges, engravings must leave solid material between neighbouring faces, which';
+        : 'On sharp edges, engravings must leave solid material between neighboring faces, which';
       return Object.assign(document.createElement('p'), { className: 'muted small draw-floor',
         textContent: `Closest allowed on this die: ${(Math.ceil(floor * 100) / 100).toFixed(2)} mm. ${why} keeps the drawing that far in. Rounded or chamfered edges, a shallower depth or embossing let it come closer.` });
     }

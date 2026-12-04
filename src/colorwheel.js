@@ -1,6 +1,6 @@
 /**
- * Colour wheel picker: a swatch button that opens a floating panel with a
- * hue/saturation wheel, a brightness slider, a hex box, some dice colours
+ * Color wheel picker: a swatch button that opens a floating panel with a
+ * hue/saturation wheel, a brightness slider, a hex box, some dice colors
  * and a link to the system picker. onInput(hex) fires live while choosing.
  */
 const SWATCHES = ['#f4f1ea', '#e8e4dc', '#1d1f23', '#c62828', '#e86a1a', '#f2c230', '#2e7d32', '#1565c0', '#6a1b9a', '#d81b60', '#8d6e63', '#9aa3ad', '#d9a441', '#ffffff'];
@@ -30,13 +30,13 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openPane
 window.addEventListener('resize', () => openPanel?.place());
 document.addEventListener('scroll', () => openPanel?.place(), true);
 
-export function colorWheel(value, onInput, { label = 'Colour' } = {}) {
+export function colorWheel(value, onInput, { label = 'Color' } = {}) {
   let hex = value || '#ffffff';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'cw-swatch';
   button.setAttribute('aria-haspopup', 'dialog');
-  button.setAttribute('aria-label', `${label}: choose colour`);
+  button.setAttribute('aria-label', `${label}: choose color`);
   const chip = document.createElement('span'); chip.className = 'cw-chip';
   const code = document.createElement('span'); code.className = 'cw-code';
   button.append(chip, code);
@@ -70,7 +70,7 @@ function buildPanel(button, get, set, label) {
   el.innerHTML = `
     <div class="cw-wheel"><canvas width="${SIZE * dpr}" height="${SIZE * dpr}" style="width:${SIZE}px;height:${SIZE}px" aria-label="Hue and saturation"></canvas><span class="cw-dot"></span></div>
     <input class="cw-v" type="range" min="0" max="100" step="1" aria-label="Brightness" />
-    <div class="cw-row"><span class="cw-now"></span><input class="cw-hex" type="text" maxlength="7" spellcheck="false" aria-label="Hex colour" /></div>
+    <div class="cw-row"><span class="cw-now"></span><input class="cw-hex" type="text" maxlength="7" spellcheck="false" aria-label="Hex color" /></div>
     <div class="cw-swatches">${SWATCHES.map((c) => `<button type="button" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div>
     <label class="cw-system">System picker…<input type="color" /></label>`;
   document.body.append(el);
@@ -105,7 +105,7 @@ function buildPanel(button, get, set, label) {
     if (!fromHex) set(hx);
   };
 
-  // Wheel: drag to choose hue (angle) and saturation (distance from centre).
+  // Wheel: drag to choose hue (angle) and saturation (distance from center).
   const pickAt = (e) => {
     const r = canvas.getBoundingClientRect();
     const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;

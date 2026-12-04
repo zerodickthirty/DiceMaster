@@ -58,7 +58,7 @@ export function createMiniPreview(container) {
       group.add(mesh);
       g.dispose();
     }
-    // Colours (die, and the cuts already on it).
+    // Colors (die, and the cuts already on it).
     const n = mesh.geometry.attributes.position.count;
     let col = mesh.geometry.attributes.color;
     if (!col) { col = new THREE.BufferAttribute(new Float32Array(n * 3), 3); mesh.geometry.setAttribute('color', col); }

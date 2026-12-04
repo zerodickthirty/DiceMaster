@@ -218,7 +218,7 @@ const history = {
   go(i, verb) {
     this.index = i;
     const snap = JSON.parse(this.stack[i].snap);
-    // Keep the current view (colours, view mode); restore everything else.
+    // Keep the current view (colors, view mode); restore everything else.
     const view = pick(settings, VIEW_KEYS.filter((k) => k !== 'activeDie'));
     this.restoring = true;
     settings = { ...normalize(snap), ...view };
@@ -590,7 +590,7 @@ async function shareProject() {
     const sizeNote = url.length > 30000 ? ' It\'s long (images make links big); some apps may cut it off, so Save a project file if it fails.' : '';
     let copied = false;
     try { await navigator.clipboard.writeText(url); copied = true; } catch { /* clipboard blocked */ }
-    if (!copied && navigator.share) { try { await navigator.share({ title: settings.projectName, url }); copied = true; } catch { /* cancelled */ } }
+    if (!copied && navigator.share) { try { await navigator.share({ title: settings.projectName, url }); copied = true; } catch { /* canceled */ } }
     if (!copied) prompt('Copy this link:', url);
     setStatus('ok', `${copied ? 'Link copied' : 'Link ready'} (${(url.length / 1024).toFixed(1)} KB).${fontNote}${picNote}${sizeNote}`);
   } catch (err) {
@@ -1017,7 +1017,7 @@ function buildPanel() {
     field('Die color', color),
     field('Number color (preview only)', ink),
     seg(settings, 'finish', [['painted', 'Painted'], ['plain', 'Unpainted']], { label: 'Finish', onChange: () => { viewer.setFinish(settings.finish); save(); },
-      hint: 'Painted: cuts filled with the number colour and the surface wiped clean, the usual way to finish dice. Picture cuts are shaded by depth, as paint pools deepest in the darkest parts.\nUnpainted: plain resin, so you can judge how the cuts read from their shadows alone.' }),
+      hint: 'Painted: cuts filled with the number color and the surface wiped clean, the usual way to finish dice. Picture cuts are shaded by depth, as paint pools deepest in the darkest parts.\nUnpainted: plain resin, so you can judge how the cuts read from their shadows alone.' }),
     check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
     check(settings, 'showBanana', { label: 'Banana for scale (Whole Set view)', onChange: () => { viewer.setBanana(settings.showBanana); save(); },
       hint: 'Lays an 18 cm banana under the dice in the Whole Set view, so you can see how big they really are. It also appears in pictures of the set.' }),
@@ -1138,7 +1138,7 @@ function buildPanel() {
   bEng.append(
     seg(S, 'style', [['engrave', 'Engrave'], ['emboss', 'Emboss']], { label: 'Style', onChange: () => { buildPanel(); rebuild(); } }),
     num(S, 'depth', { label: S.style === 'emboss' ? 'Height' : 'Depth', min: 0.1, max: 2, step: 0.05, unit: 'mm', onChange }),
-    select(S, 'engraveStyle', [['standard', 'Solid'], ['vgroove', 'V-Groove (Chiselled)'], ['outline', 'Outline (Hollow)']], {
+    select(S, 'engraveStyle', [['standard', 'Solid'], ['vgroove', 'V-Groove (Chiseled)'], ['outline', 'Outline (Hollow)']], {
       label: 'Engraving style', onChange: () => { buildPanel(); rebuild(); },
       hint: 'Solid: flat floor (or flat top). V-Groove: walls slope until they meet, like a hand-cut chisel or V-bit; wide strokes go deeper, capped at the depth. Outline: only a band around each character\'s edge.' }),
     ...(S.engraveStyle === 'vgroove' ? [num(S, 'vAngle', { label: 'Wall angle', min: 10, max: 60, step: 1, unit: '°', onChange,
@@ -1182,11 +1182,11 @@ function buildPanel() {
   const [dBal, bBal] = section('Balance', false);
   bBal.append(check(S, 'balance', {
     label: 'Even out engraving volume', onChange: () => { onChange(); },
-    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the centre of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth.',
+    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the center of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth.',
   }));
   const toBal = document.createElement('button');
   toBal.type = 'button'; toBal.className = 'link'; toBal.textContent = 'See the Balance Page';
-  toBal.title = 'Centre of mass and number odds for every die in the set';
+  toBal.title = 'Center of mass and number odds for every die in the set';
   toBal.onclick = () => setPage('balance');
   bBal.append(toBal);
 
@@ -1936,7 +1936,7 @@ async function importImageFile(file) {
 // ------------------------------------------------------- picture relief --
 const PICTURE_MAX_PX = 320; // longest side kept: plenty for a die face, small enough to save
 
-/** Read an image file into a small greyscale picture { name, w, h, data }. */
+/** Read an image file into a small grayscale picture { name, w, h, data }. */
 async function loadPicture(file) {
   const url = URL.createObjectURL(file);
   try {
@@ -2126,7 +2126,7 @@ function renderReliefControls(el, fi) {
       num(T, 'depth', { label: 'Depth', min: 0.2, max: 2.5, step: 0.05, unit: 'mm', onChange: () => set({ depth: T.depth }),
         hint: 'How deep the darkest parts are cut. White stays at the surface. Deeper reliefs show more contrast but keep further from sharp edges.' }),
       num(T, 'contrast', { label: 'Contrast', min: 0.5, max: 3, step: 0.05, unit: '×', onChange: () => set({ contrast: T.contrast }),
-        hint: 'Above 1 pushes mid-greys toward white and black for a punchier relief.' }),
+        hint: 'Above 1 pushes mid-grays toward white and black for a punchier relief.' }),
       num(T, 'soften', { label: 'Soften', min: 0, max: 8, step: 1, unit: 'px', onChange: () => set({ soften: T.soften }),
         hint: 'Blurs the picture slightly before cutting, so hard edges come out as smooth slopes instead of steps. 0 keeps every pixel sharp.' }),
       check(T, 'invert', { label: 'Light parts deeper (invert)', onChange: () => set({ invert: T.invert }),
@@ -2139,7 +2139,7 @@ function renderReliefControls(el, fi) {
       ...((T.ox || T.oy) ? [Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Reset Position', onclick: () => { ov.relief = { ...ov.relief }; delete ov.relief.ox; delete ov.relief.oy; commit(true); } })] : []),
       ...(T.number === 'behind' ? [num(T, 'clear', { label: 'Space around number', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: () => set({ clear: T.clear }) })] : []),
       num(T, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: () => set({ margin: T.margin }),
-        hint: 'On sharp edges the picture may be kept further in so neighbouring faces don\'t meet inside the edge.' }),
+        hint: 'On sharp edges the picture may be kept further in so neighboring faces don\'t meet inside the edge.' }),
     );
     const all = document.createElement('div');
     all.className = 'row';
@@ -2176,7 +2176,7 @@ function renderProjectionControls(el) {
   el.append(select(pick, 'id', [['', 'None'], ...ids.map((id) => [id, pics[id].name])], {
     label: 'Picture', onChange: () => {
       if (!pick.id) { settings.projection = null; afterPictureChange(true); return; }
-      // Start on the selected face and its neighbours that face the same way.
+      // Start on the selected face and its neighbors that face the same way.
       set({ id: pick.id, faces: cur?.faces?.length ? cur.faces : drawPage.suggestFaces() }, true);
     },
   }));
@@ -2204,7 +2204,7 @@ function renderProjectionControls(el) {
       hint: 'Numbers on top: the faces keep their numbers with a small uncut gap around them.\nPicture only: the chosen faces show just the picture.' }),
     ...(T.number === 'behind' ? [num(T, 'clear', { label: 'Space around numbers', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: () => set({ clear: T.clear }) })] : []),
     num(T, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: () => set({ margin: T.margin }),
-      hint: 'Each face stops this far from its edges (more on sharp edges, so cuts on neighbouring faces don\'t meet inside the edge). The picture still lines up across the gap.' }),
+      hint: 'Each face stops this far from its edges (more on sharp edges, so cuts on neighboring faces don\'t meet inside the edge). The picture still lines up across the gap.' }),
   );
   const see = document.createElement('button');
   see.type = 'button'; see.textContent = 'See It on the Die';
@@ -2323,7 +2323,7 @@ function balanceRating(offset, size) {
   return ['bad', 'Off-balance'];
 }
 
-// The Balance page: centre of mass and number odds for every die in the set,
+// The Balance page: center of mass and number odds for every die in the set,
 // a roll simulator, and a comparison with an earlier version from History.
 let balanceSort = 'odds';  // 'odds' (most likely first) | 'number' (face order)
 let balanceView = 'odds';  // 'odds' | 'rolls'
@@ -2358,7 +2358,7 @@ function oddsBrief(rows) {
   return `<div class="small">Most likely <strong>${namesAt(rows, hi, false)}</strong> (+${oddsPct(hi)}) · least <strong>${namesAt(rows, lo, false)}</strong> (−${oddsPct(lo)})</div>`;
 }
 
-/** A bar from the centre: value v on a scale where ±span fills a side. */
+/** A bar from the center: value v on a scale where ±span fills a side. */
 const barFill = (v, span) => `<i class="${v >= 0 ? 'up' : 'down'}" style="width:${Math.min(50, 50 * Math.abs(v) / span).toFixed(1)}%"></i>`;
 const barTick = (v, span) => `<b class="was" style="left:${(50 + Math.max(-50, Math.min(50, 50 * v / span))).toFixed(1)}%"></b>`;
 
@@ -2432,10 +2432,10 @@ function balanceSummary(x, was) {
   if (was) {
     const wum = was.b.offset * 1000;
     const change = was.b.offset > 1e-9 ? b.offset / was.b.offset - 1 : 0;
-    const word = Math.abs(change) < 0.02 ? 'about the same' : change < 0 ? `${Math.round(-100 * change)}% closer to centre` : `${Math.round(100 * change)}% further off centre`;
+    const word = Math.abs(change) < 0.02 ? 'about the same' : change < 0 ? `${Math.round(-100 * change)}% closer to center` : `${Math.round(100 * change)}% further off center`;
     before = `<div class="was-line"><span class="badge ${was.cls}">${was.word}</span> before: ${wum < 1 ? 'under 1' : wum.toFixed(0)} µm (${(100 * was.b.offset / was.size).toFixed(2)}%) → now ${word}</div>`;
   }
-  return `<div>Centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}${before}`;
+  return `<div>Center of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off center (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}${before}`;
 }
 
 // ---- comparing with an earlier version ----
@@ -2502,7 +2502,7 @@ function renderBalance() {
 
   // Sidebar: the set at a glance, and the balancing option.
   panel.innerHTML = `<div class="balance-intro">
-      <p>Each die's centre of mass, measured on the finished mesh against the same die without numbers (solid material), and how that changes which numbers come up.</p>
+      <p>Each die's center of mass, measured on the finished mesh against the same die without numbers (solid material), and how that changes which numbers come up.</p>
       <ul class="balance-list">${all.map(({ d, x, was }) => `<li><button type="button" class="link bal-jump" data-die="${escapeHtml(d.id)}">${escapeHtml(dieName(d))}</button> ${x
         ? `<span class="badge ${x.cls}">${x.word}</span> <span class="muted">${was ? `${(100 * was.b.offset / was.size).toFixed(2)}% → ` : ''}${(100 * x.b.offset / x.size).toFixed(2)}%</span>${x.rows ? oddsBrief(x.rows) : ''}`
         : '<span class="muted">building…</span>'}</li>`).join('')}</ul>
@@ -2511,11 +2511,11 @@ function renderBalance() {
   opts.className = 'balance-intro';
   opts.append(check(settings, 'balance', {
     label: 'Even out engraving volume (all dice)', onChange: () => { syncActive(); buildPanel(); rebuild(); },
-    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the centre of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves. Dice with their own setting for this (in Surface › Balance, for one die) keep it.',
+    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the center of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves. Dice with their own setting for this (in Surface › Balance, for one die) keep it.',
   }));
   const note = document.createElement('p');
   note.className = 'muted small';
-  note.textContent = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its centre of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear. Rolls are simulated from these odds.';
+  note.textContent = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its center of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear. Rolls are simulated from these odds.';
   opts.append(note);
   panel.append(opts);
   for (const b of panel.querySelectorAll('.bal-jump')) b.onclick = () => stage.querySelector(`[data-card="${CSS.escape(b.dataset.die)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2560,9 +2560,9 @@ const PRESET_LAYOUT_KEYS = ['mode', 'margin', 'sizeMode', 'size', 'fill', 'unifo
 const BUILTIN_PRESETS = [
   { name: 'Classic', note: 'Rounded edges, crisp engraving', values: { fontKey: 'roboto-condensed', edges: 'rounded' } },
   { name: 'Sharp & Clean', note: 'Knife edges, tapered engraving', values: { fontKey: 'oswald', edges: 'sharp', depth: 0.8, draftAngle: 8 }, layout: { margin: 1 } },
-  { name: 'Chiselled', note: 'V-grooves, bevelled edges, serif', values: { fontKey: 'cinzel', engraveStyle: 'vgroove', vAngle: 30, depth: 0.8, edges: 'chamfer', chamfer: 0.6 } },
+  { name: 'Chiseled', note: 'V-grooves, beveled edges, serif', values: { fontKey: 'cinzel', engraveStyle: 'vgroove', vAngle: 30, depth: 0.8, edges: 'chamfer', chamfer: 0.6 } },
   { name: 'Raised', note: 'Embossed numbers, soft edges', values: { style: 'emboss', depth: 0.5, draftAngle: 10, edges: 'rounded', rounding: 1.2 } },
-  { name: 'Framed', note: 'Border on every face, bevelled', values: { fontKey: 'bebas', border: 'line', edges: 'chamfer', chamfer: 0.5 } },
+  { name: 'Framed', note: 'Border on every face, beveled', values: { fontKey: 'bebas', border: 'line', edges: 'chamfer', chamfer: 0.5 } },
   { name: 'Sci-Fi Outline', note: 'Hollow numbers, double border', values: { fontKey: 'orbitron', engraveStyle: 'outline', outlineWidth: 0.4, border: 'double', edges: 'sharp' } },
 ].map((p) => ({ ...p, builtin: true }));
 

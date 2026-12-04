@@ -62,20 +62,20 @@ The **Graphics** page (switch at the top of the panel), in **Drawing** mode, sho
 - **Turn** a face's copy by one side of the face (or any angle), **mirror** it, or **leave the face blank**. **Use This on Every Face** copies one face's turn and mirror to all.
 - **Tools:** *Pen*, *Line*, *Shape* (rectangle, ellipse, polygon or star, outlined or filled; hold Shift for squares, circles and 15° steps), *Text* (type it in the panel, click to place; it uses the die's font, sized by capital height), *Eraser* and *Select*.
 - **Select** picks a stroke, shape or text: drag to move it, turn it in 15° steps, make it bigger or smaller, duplicate it, or press Delete.
-- **Symmetry** copies what you draw as you draw it, about the face centre: *Mirror* (left/right), *Rotate* (evenly turned copies, starting at the face's number of sides) or *Both*.
-- **Snap** pulls points onto the face centre, its corners and the middles of its edges.
+- **Symmetry** copies what you draw as you draw it, about the face center: *Mirror* (left/right), *Rotate* (evenly turned copies, starting at the face's number of sides) or *Both*.
+- **Snap** pulls points onto the face center, its corners and the middles of its edges.
 - **Pen pressure:** with a stylus (Apple Pencil, drawing tablet), pressing harder draws wider, up to twice the set width.
 - **Templates:** ring, double ring, face outline, corner dots, corner stars, sunburst, vine and a rune ring, fitted to the face's shape. They're ordinary strokes afterwards, so you can move or delete parts with Select. **Undo Stroke** removes a whole template, text or symmetric set at once.
 
 ![A D20 with a vine template, rotated stars and text, applied](docs/images/drawing-tools.png)
 
-- **Strokes go on: Only where I draw** engraves a stroke just where you put it instead of copying it. In the Unfolded view these strokes can carry on across edges onto neighbouring faces, like a vine wrapping round the die. They work alongside the copied drawing, aren't affected by a face's turn or mirror, and still go on faces left blank.
+- **Strokes go on: Only where I draw** engraves a stroke just where you put it instead of copying it. In the Unfolded view these strokes can carry on across edges onto neighboring faces, like a vine wrapping round the die. They work alongside the copied drawing, aren't affected by a face's turn or mirror, and still go on faces left blank.
 - **3D view:** the box at the top right (toggle it with **3D**) shows the die in 3D with your drawing on its faces as you draw, before you Apply. Drag to turn it; ⟲ turns back to the selected face.
 
 ![Drawing tools and the live 3D view on the Graphics page](docs/images/draw-3d.png)
 
 - **Unfolded** (top left of the drawing) lays the whole die out flat, so you can see how the copies sit next to each other. Draw on any face there and every face updates; the face you draw on becomes the selected one.
-- **Drawing depth** (under *On the die*) cuts the drawing deeper or shallower than the numbers, or leave **Same depth as the numbers** ticked. On sharp edges, deeper cuts keep the drawing and the numbers on neighbouring faces a little further from the edge, so the numbers can get slightly smaller.
+- **Drawing depth** (under *On the die*) cuts the drawing deeper or shallower than the numbers, or leave **Same depth as the numbers** ticked. On sharp edges, deeper cuts keep the drawing and the numbers on neighboring faces a little further from the edge, so the numbers can get slightly smaller.
 
 ![The unfolded view: every face of a D20 laid out flat with the drawing on each](docs/images/draw-net.png)
 - The drawing stops a set distance from the numbers (0.4 mm unless you change it) and from the edges. Inside a face border, or near steep sharp edges, it is trimmed further in.
@@ -84,12 +84,12 @@ The **Graphics** page (switch at the top of the panel), in **Drawing** mode, sho
 ### Every common die
 D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 
-- **D20 Spindown:** life-counter numbering. Consecutive numbers sit on neighbouring faces, 1 sits next to 20, and 20 is on top.
+- **D20 Spindown:** life-counter numbering. Consecutive numbers sit on neighboring faces, 1 sits next to 20, and 20 is on top.
 - **D100:** a 45 mm ball of 100 flat faces, all touching one inscribed sphere, so edge rounding and layout work exactly as on the other dice. No perfectly fair 100-faced polyhedron exists; face areas here are within about ±6% of each other. Numbers that read as another number upside down (6/9, 16/91, 66/99…) get markers automatically.
 
 - Size each die by edge length or across-faces distance.
 - Opposite faces sum correctly.
-- Engraving never weakens an edge: on steep sharp edges (a D4 or D3), numbers and borders keep far enough in that cuts on neighbouring faces can't meet inside the edge (at least 0.2 mm of material stays between them).
+- Engraving never weakens an edge: on steep sharp edges (a D4 or D3), numbers and borders keep far enough in that cuts on neighboring faces can't meet inside the edge (at least 0.2 mm of material stays between them).
 - The D8 and D10 (and D%, D14, D16) pole heights are adjustable. A taller D8 keeps all eight faces identical, so it stays fair.
 - D4 variants:
   - **Numbers at corners** (read the top).
@@ -214,7 +214,7 @@ with adjustable depth or height.
 
 ### Style presets
 Apply a complete look (font, engraving, edges and placement) in one click. Six presets are built in
-(Classic, Sharp & Clean, Chiselled, Raised, Framed, Sci-Fi Outline). **Save Current Look** stores your own preset. Saved presets are kept in the browser for every project and are also included in project files. Presets apply to the whole set or to one die, and never change die shapes, sizes or numbers.
+(Classic, Sharp & Clean, Chiseled, Raised, Framed, Sci-Fi Outline). **Save Current Look** stores your own preset. Saved presets are kept in the browser for every project and are also included in project files. Presets apply to the whole set or to one die, and never change die shapes, sizes or numbers.
 
 ![Style presets](docs/images/presets.png)
 
@@ -233,7 +233,7 @@ die to move it, or nudge it with the arrow keys (Shift for bigger steps). It alw
 ![Dragging a number](docs/images/drag-numbers.png)
 
 ### Balance check
-The **Balance** section measures each finished die's centre of mass against the same die without
+The **Balance** section measures each finished die's center of mass against the same die without
 numbers. It reports the offset in µm, rates it, and names the heavy face. **Even out engraving
 volume** cuts faces with more ink (like "20") a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume. On a D20 this typically takes the offset from about 24 µm to 3 µm.
 
@@ -241,19 +241,19 @@ volume** cuts faces with more ink (like "20") a little shallower and faces with 
 
 The report itself is on the **Balance** page (the third tab, next to Design and Graphics), which builds
 and shows the whole set at once. The sidebar lists every die with its rating and its most and least likely
-numbers; click a name to jump to its card. Each card gives the centre-of-mass offset, the heavy face, and a
+numbers; click a name to jump to its card. Each card gives the center-of-mass offset, the heavy face, and a
 bar for every number showing how much more or less often it comes up than on a fair die. All the bars share
 one scale, so the dice can be compared at a glance; sort them **Most Likely First** or in **Face Order**.
 **Even out engraving volume** can be switched on for the whole set from the same page.
 
 The estimate uses the usual model for weighted dice: the die settles on a face in proportion to how much of
-the view from its centre of mass that face fills, and the number read is the face on top (or, on a D4, the
+the view from its center of mass that face fills, and the number read is the face on top (or, on a D4, the
 face that is down). Unnumbered faces such as crystal tips count as rerolls.
 
 ![Balance page](docs/images/balance-page.png)
 
 **Compare with** (top right of the Balance page) builds any earlier step from History alongside the current
-design: each card adds the earlier rating and offset ("before: 44 µm (0.22%) → now 86% closer to centre"),
+design: each card adds the earlier rating and offset ("before: 44 µm (0.22%) → now 86% closer to center"),
 the sidebar shows "0.22% → 0.03%", and each number's bar gets a tick where it was before.
 
 **Simulated Rolls** rolls every die 1,000 to 1,000,000 times from its estimated odds and shows each number's
@@ -271,13 +271,13 @@ message asks you to reload.
 
 ### Undo, share links and pictures
 - **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. Hover them to see what they'll undo or redo.
-- **History:** the ☰ button lists every change by name (for example *Depth: 0.6 → 1.2* or *D6 #1: Face 6 text*); click one to jump straight back to it. Steps after it stay in the list (greyed) until you make a new change, so you can jump forward again.
+- **History:** the ☰ button lists every change by name (for example *Depth: 0.6 → 1.2* or *D6 #1: Face 6 text*); click one to jump straight back to it. Steps after it stay in the list (grayed) until you make a new change, so you can jump forward again.
 - **Share:** copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link, and pictures go in at a lower resolution (128 px) to keep links short; save a project file to keep them sharp.
 - **Browser storage:** Output › Browser Storage shows how much of the browser's space (about 5 MB) your work uses, and removes pictures and images no die uses.
-- **Finish:** Set › Preview › Finish shows the die *Painted* (cuts filled with the number colour and the surface wiped clean; picture cuts shaded by depth, as paint pools deepest in the darkest parts) or *Unpainted* (plain resin, to judge how the cuts read from shadow alone). It applies to PNG pictures too.
-- **Colour wheel:** the die, number and core colours open a colour wheel with a brightness slider, a hex box, common dice colours and a link to your system's own picker.
+- **Finish:** Set › Preview › Finish shows the die *Painted* (cuts filled with the number color and the surface wiped clean; picture cuts shaded by depth, as paint pools deepest in the darkest parts) or *Unpainted* (plain resin, to judge how the cuts read from shadow alone). It applies to PNG pictures too.
+- **Color wheel:** the die, number and core colors open a color wheel with a brightness slider, a hex box, common dice colors and a link to your system's own picker.
 - **Banana for scale:** tick it under Set › Preview to lay an 18 cm banana under the dice in the Whole Set view (and in pictures of the set).
-- **Picture (PNG):** saves the die, or the whole set, without margins or selection marks. You choose 1200, 2400 or 4000 px; a transparent, preview-coloured or white background; and the preview's shape, cropped to the dice, or square. Square pictures of a set arrange the dice in a grid.
+- **Picture (PNG):** saves the die, or the whole set, without margins or selection marks. You choose 1200, 2400 or 4000 px; a transparent, preview-colored or white background; and the preview's shape, cropped to the dice, or square. Square pictures of a set arrange the dice in a grid.
 
 ![Picture export](docs/images/picture-export.png)
 
@@ -305,7 +305,7 @@ Every face gets an **allowed area**: the flat part of the face (after edge round
 metrics, so nothing ever crosses the margin. The preview shows the allowed area in blue and each
 label's bounds in red.
 
-| Placement | Behaviour |
+| Placement | Behavior |
 |-----------|-----------|
 | **Center** | The label's ink box is centered on the face centroid (optionally nudged with X/Y offset). |
 | **Fit box** | The label is centered in the largest box of its proportions that fits inside the allowed area. On triangles and kites, this lets a wide "20" sit where the face is widest. |
@@ -353,7 +353,7 @@ like characters: "height" is the image height in mm, and all placement modes and
 
 ### Mesh quality
 
-- All solid modelling uses [manifold-3d](https://github.com/elalish/manifold). Its booleans always produce watertight, 2-manifold output. The status bar reports manifold status and genus for every build.
+- All solid modeling uses [manifold-3d](https://github.com/elalish/manifold). Its booleans always produce watertight, 2-manifold output. The status bar reports manifold status and genus for every build.
 - Glyph curves are flattened adaptively to a chord-error tolerance in mm (default 0.005 mm), instead of using a fixed number of segments per curve.
 - Edge rounding is a true constant-radius fillet: a hull of spheres placed at the shrunk vertices. The sample directions are built from the face normals, so faces stay exactly flat and in place, and edges are clean cylinders.
 - After the booleans, zero-volume sliver components are dropped, and zero-area triangles are collapsed at a 10 nm tolerance.

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * A banana for scale, in millimetres: about 18 cm along its centre, 3.6 cm
+ * A banana for scale, in millimeters: about 18 cm along its center, 3.6 cm
  * thick, lying in the XZ plane (curving up at both ends) so it reads from the
  * front like the set view's rows of dice. Built procedurally: a swept,
  * slightly five-ridged tube with a short stem and a dark tip.
@@ -15,14 +15,14 @@ export function bananaGeometry() {
   const ALONG = 120, AROUND = 48;
   const total = bodyLen + stemLen;
 
-  // Centreline: an arc for the body, carrying on straight along the last
+  // Centerline: an arc for the body, carrying on straight along the last
   // tangent for the stem.
-  const centre = (s) => {
+  const center = (s) => {
     if (s <= bodyLen) {
       const phi = (s / bodyLen - 0.5) * arc;
       return { p: new THREE.Vector3(Rc * Math.sin(phi), 0, Rc * (1 - Math.cos(phi))), t: new THREE.Vector3(Math.cos(phi), 0, Math.sin(phi)) };
     }
-    const end = centre(bodyLen);
+    const end = center(bodyLen);
     return { p: end.p.clone().addScaledVector(end.t, s - bodyLen), t: end.t };
   };
   // Radius along the length: blunt rounded tip, fat middle, a neck into the stem.
@@ -42,7 +42,7 @@ export function bananaGeometry() {
   const B = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i <= ALONG; i++) {
     const s = total * (i / ALONG);
-    const { p, t } = centre(s);
+    const { p, t } = center(s);
     const N = new THREE.Vector3().crossVectors(B, t).normalize();
     const r = radius(s);
     const u = s / bodyLen;

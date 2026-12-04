@@ -232,7 +232,7 @@ export function analyzeLabel(face, label, opts) {
     return { fit: maxScaleAnchored(hps, label.hull, c, target), region, hps, c, target };
   }
   if (opts.mode === 'justify' && (opts.cornerIdx != null || opts.cell)) {
-    // Restrict to the corner's (or edge's) cell so neighbouring labels on the
+    // Restrict to the corner's (or edge's) cell so neighboring labels on the
     // same face can't overlap.
     const cellPoly = opts.cell ? orderCCWPoly(opts.cell) : cornerCell(face, opts.cornerIdx);
     const cell = intersectHalfPlanes([...hps, ...halfPlanes(cellPoly)]);

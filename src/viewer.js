@@ -102,7 +102,7 @@ export class Viewer {
     for (const it of this.items.values()) if (it.coreMesh) it.coreMesh.visible = on;
   }
   setInk(hex) { this.inkColor.set(hex); for (const it of this.items.values()) this.applyColors(it); }
-  /** 'painted': ink in the cuts (pictures shaded by depth); 'plain': unpainted resin, everything in the die colour. */
+  /** 'painted': ink in the cuts (pictures shaded by depth); 'plain': unpainted resin, everything in the die color. */
   setFinish(f) { this.finish = f; for (const it of this.items.values()) this.applyColors(it); }
 
   applyColors(it) {
@@ -112,7 +112,7 @@ export class Viewer {
     if (!col || col.count !== n) { col = new THREE.BufferAttribute(new Float32Array(n * 3), 3); g.setAttribute('color', col); }
     const a = col.array, tl = this.finish === 'plain' ? null : it.triLabel;
     const pos = g.attributes.position.array;
-    // Picture reliefs (label 2): shade from body colour at the surface to ink
+    // Picture reliefs (label 2): shade from body color at the surface to ink
     // at the deepest cut, so the picture reads in the preview.
     let depth = null, maxD = 0;
     if (tl && it.faces?.length && tl.some((x) => x === 2)) {
@@ -278,7 +278,7 @@ export class Viewer {
         z -= rMax + labelSpace + gap;
       });
       for (const [id, it] of this.items) if (!ids.includes(id)) it.group.visible = false;
-      // Banana for scale: under the bottom row, centred.
+      // Banana for scale: under the bottom row, centered.
       if (this.showBanana && ids.length) {
         const b = this.ensureBanana();
         const box = b.mesh.geometry.boundingBox;
@@ -295,7 +295,7 @@ export class Viewer {
   /**
    * Render the current view to a PNG blob at `width` × `height` pixels,
    * without the editing aids (selection ring, face highlight, margin
-   * overlays). background: CSS colour, or null for transparent.
+   * overlays). background: CSS color, or null for transparent.
    */
   async snapshot({ width, height, background = null, names = true, fitView = false, grid = false }) {
     const r = this.renderer;

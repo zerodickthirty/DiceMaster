@@ -1,5 +1,5 @@
 // Build a printable die mesh: body + engraved/embossed labels.
-// All solid modelling goes through manifold-3d, whose booleans are
+// All solid modeling goes through manifold-3d, whose booleans are
 // guaranteed to produce watertight, manifold output.
 
 import { buildDie, defaultLabels, d4VertexLabels, shrunkSolid, v3 } from './dice.js';
@@ -64,7 +64,7 @@ export const DEFAULT_SETTINGS = {
   glyphs: {},            // set-wide, per value: { [value]: { text, graphic, mark, scale } }
   setScale: 0,           // when > 0, caps the uniform base height (match a whole set)
   graphics: {},          // { [id]: { name, contours (normalized), aspect } }
-  pictures: {},          // { [id]: { name, w, h, data (base64 grey bytes) } } for picture reliefs
+  pictures: {},          // { [id]: { name, w, h, data (base64 gray bytes) } } for picture reliefs
   reliefRes: 0.2,        // mm between height samples of a picture relief
   core: {                // blank core: the die shrunk to sit inside the numbers
     enabled: false,
@@ -209,7 +209,7 @@ function triNormal(m, t) {
 // Balancing scales each face's depth by at most this range.
 export const BALANCE_RANGE = [0.5, 1.5];
 
-/** Centre of mass of a closed triangle mesh (uniform density). */
+/** Center of mass of a closed triangle mesh (uniform density). */
 export function centerOfMass(positions, indices) {
   let V = 0; const c = [0, 0, 0];
   for (let t = 0; t < indices.length; t += 3) {
@@ -240,9 +240,9 @@ function solidAngle(poly, p) {
 
 /**
  * How likely each number is to come up, before and after the numbers moved
- * the centre of mass. Standard static model for loaded dice: a die settles on
+ * the center of mass. Standard static model for loaded dice: a die settles on
  * a face with probability equal to that face's share of the solid angle seen
- * from the centre of mass. The roll is the face pointing up (the most
+ * from the center of mass. The roll is the face pointing up (the most
  * opposite face); on a D4 it's read from the face that's down. Unnumbered
  * faces (crystal tips, barrel ends) count as rerolls.
  * Returns [{ name, fair, p }] sorted by name order, or null.
@@ -301,7 +301,7 @@ function layoutFor(settings, faceIdx) {
 
 /**
  * Where a drawing sits on a face, in the face's 2D frame (v = up, the way
- * its number reads): centred on the flat area, in units of R (centre to the
+ * its number reads): centered on the flat area, in units of R (center to the
  * nearest flat edge), so one drawing fits every face of a die, big or small.
  * ext: how far the corners reach, in R.
  */
@@ -357,7 +357,7 @@ const faceEngraveDepth = (settings, i) => Math.max(settings.style === 'emboss' ?
   hasDrawing(settings) ? drawingDepth(settings) : 0, faceRelief(settings, i)?.depth || 0);
 
 /**
- * Dself: how deep this face's cut is; Dother: how deep each neighbour's is.
+ * Dself: how deep this face's cut is; Dother: how deep each neighbor's is.
  * Either may be a number or a function of the face index.
  */
 function minFaceMargins(die, settings, Dself = numberDepthMax(settings), Dother = (i) => faceEngraveDepth(settings, i), force = false) {
@@ -366,9 +366,9 @@ function minFaceMargins(die, settings, Dself = numberDepthMax(settings), Dother 
   const none = die.faces.map(() => 0);
   // Raised numbers can't meet anything inside an edge; picture reliefs are always cut (force).
   if (settings.style === 'emboss' && !force) return none;
-  const labelled = (f) => !die.def.labelFaces || die.def.labelFaces(f);
+  const labeled = (f) => !die.def.labelFaces || die.def.labelFaces(f);
   return die.faces.map((A, ai) => {
-    if (!labelled(A)) return 0;
+    if (!labeled(A)) return 0;
     const DA = dS(ai);
     // Each other face's plane as a line in A's 2D frame (g·q < c inside), and
     // how far inside that line any engraving must stay.
@@ -380,7 +380,7 @@ function minFaceMargins(die, settings, Dself = numberDepthMax(settings), Dother 
       if (sinA < 0.05) return; // (nearly) parallel: never meet
       const cosA = -v3.dot(A.normal, B.normal);
       rules.push({ g, sinA, c: v3.dot(B.normal, B.origin) - v3.dot(B.normal, A.origin),
-        x: (DA * cosA + (labelled(B) ? dO(bi) : 0) + ENGRAVE_WALL) / sinA });
+        x: (DA * cosA + (labeled(B) ? dO(bi) : 0) + ENGRAVE_WALL) / sinA });
     });
     // The area labels may use is the flat face shrunk by the margin; find the
     // smallest margin whose area keeps clear of every line.
@@ -698,7 +698,7 @@ export function buildDieMesh(wasm, settings, font) {
     }
 
     // Balance: marks with more ink are cut shallower (and less ink deeper),
-    // so every face removes about the same volume and the centre of mass
+    // so every face removes about the same volume and the center of mass
     // stays put. V-grooves set their own depth, so they aren't adjusted.
     const faceDepth = new Map();
     plan.balance = null;
@@ -727,7 +727,7 @@ export function buildDieMesh(wasm, settings, font) {
           if (ft.rot) cs = keep(cs.rotate(ft.rot));
           cs = keep(cs.translate(c));
         }
-        // Strokes drawn only on this face (they may continue onto neighbours),
+        // Strokes drawn only on this face (they may continue onto neighbors),
         // stored relative to the face like the shared drawing but never turned.
         const own = dr.free?.[fi];
         if (own?.length) {
@@ -835,7 +835,7 @@ export function buildDieMesh(wasm, settings, font) {
       };
     }
 
-    // Which triangles came from labels (for preview colouring), read from
+    // Which triangles came from labels (for preview coloring), read from
     // manifold's provenance runs.
     const raw = result.getMesh();
     const rawLabel = new Uint8Array(raw.triVerts.length / 3);
@@ -863,7 +863,7 @@ export function buildDieMesh(wasm, settings, font) {
       volume: result.volume(),
       surfaceArea: result.surfaceArea(),
     };
-    // Balance report: how far the centre of mass moved from the plain
+    // Balance report: how far the center of mass moved from the plain
     // body's, and toward which face (the heavy side).
     const com = centerOfMass(mesh.vertProperties, mesh.triVerts);
     const off = v3.sub(com, bodyCom);

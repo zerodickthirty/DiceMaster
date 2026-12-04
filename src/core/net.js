@@ -117,7 +117,7 @@ export function unfold(faces, { aspect = 1.6 } = {}) {
 }
 
 /**
- * Hinge map between neighbouring faces: takes points in face g's 2D frame to
+ * Hinge map between neighboring faces: takes points in face g's 2D frame to
  * face f's frame, as if g were folded flat about their shared edge.
  * adj from faceAdjacency. Returns null when f and g don't share an edge.
  */

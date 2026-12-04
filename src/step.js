@@ -53,7 +53,7 @@ export function planarFaces(positions, indices) {
     const v = tri(t);
     for (let k = 0; k < 3; k++) half.set(`${v[k]},${v[(k + 1) % 3]}`, t);
   }
-  // Union-find over coplanar neighbours.
+  // Union-find over coplanar neighbors.
   const parent = new Int32Array(nTri).map((_, i) => i);
   const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
   const planeDist = (t, p) => {

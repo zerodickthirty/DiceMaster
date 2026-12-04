@@ -1,9 +1,9 @@
 /**
- * Picture relief: a greyscale image cut into a face with varying depth
+ * Picture relief: a grayscale image cut into a face with varying depth
  * (dark = deeper by default), like a lithophane.
  *
  * Pictures are stored with the set as { name, w, h, data } where data is a
- * base64 string of w*h grey bytes (0 = black, 255 = white), row 0 at the top.
+ * base64 string of w*h gray bytes (0 = black, 255 = white), row 0 at the top.
  * A face's relief settings (faceOverrides[fi].relief):
  *   { id, number: 'behind' | 'replace', depth, invert, fit: 'cover' | 'contain',
  *     rot (degrees), zoom, clear (mm kept around the number), margin (mm),
@@ -18,15 +18,15 @@ export const reliefOf = (ov, pictures) => {
 /** Does this face's picture take the place of its number? */
 export const reliefReplacesNumber = (ov, pictures) => reliefOf(ov, pictures)?.number === 'replace';
 
-const greyCache = new Map();
-function greyOf(pic) {
-  let g = greyCache.get(pic.data);
+const grayCache = new Map();
+function grayOf(pic) {
+  let g = grayCache.get(pic.data);
   if (!g) {
     const bin = typeof atob === 'function' ? atob(pic.data) : Buffer.from(pic.data, 'base64').toString('binary');
     g = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) g[i] = bin.charCodeAt(i);
-    if (greyCache.size > 16) greyCache.delete(greyCache.keys().next().value);
-    greyCache.set(pic.data, g);
+    if (grayCache.size > 16) grayCache.delete(grayCache.keys().next().value);
+    grayCache.set(pic.data, g);
   }
   return g;
 }
@@ -57,12 +57,12 @@ function blur(src, w, h, r) {
   return a;
 }
 const softCache = new Map();
-/** Grey values (0..255) after softening, as used for cutting and the preview. */
-export function greyFor(pic, soften = RELIEF_DEFAULTS.soften) {
+/** Gray values (0..255) after softening, as used for cutting and the preview. */
+export function grayFor(pic, soften = RELIEF_DEFAULTS.soften) {
   const key = `${pic.data.length}:${pic.data.slice(0, 48)}:${pic.data.slice(-48)}:${soften}`;
   let g = softCache.get(key);
   if (!g) {
-    g = blur(greyOf(pic), pic.w, pic.h, soften);
+    g = blur(grayOf(pic), pic.w, pic.h, soften);
     if (softCache.size > 16) softCache.delete(softCache.keys().next().value);
     softCache.set(key, g);
   }
@@ -79,7 +79,7 @@ const inside = (poly, [x, y]) => {
 };
 
 /**
- * Where the picture sits on a face: centre c (face mm), rotation, and size
+ * Where the picture sits on a face: center c (face mm), rotation, and size
  * (half width/height in mm). 'cover' fills the whole allowed area; 'contain'
  * is the largest picture that fits entirely inside it.
  */
@@ -117,7 +117,7 @@ export function reliefPlacement(area, c, pic, r) {
  */
 export function reliefCutter(wasm, area, pic, r, place, { res = 0.2, top = 0.3 } = {}) {
   const { Manifold, Mesh } = wasm;
-  const grey = greyFor(pic, r.soften);
+  const gray = grayFor(pic, r.soften);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of area) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   x0 -= res; y0 -= res; x1 += res; y1 += res;
@@ -131,7 +131,7 @@ export function reliefCutter(wasm, area, pic, r, place, { res = 0.2, top = 0.3 }
     const fx = s * (pic.w - 1), fy = t * (pic.h - 1);
     const ix = Math.min(pic.w - 2, Math.floor(fx)), iy = Math.min(pic.h - 2, Math.floor(fy));
     const ax = fx - ix, ay = fy - iy;
-    const g = (i, j) => grey[j * pic.w + i];
+    const g = (i, j) => gray[j * pic.w + i];
     const lum = ((g(ix, iy) * (1 - ax) + g(ix + 1, iy) * ax) * (1 - ay) + (g(ix, iy + 1) * (1 - ax) + g(ix + 1, iy + 1) * ax) * ay) / 255;
     let dark = r.invert ? lum : 1 - lum;
     dark = Math.min(1, Math.max(0, (dark - 0.5) * k + 0.5));
@@ -204,8 +204,8 @@ const to3 = (f, [x, y]) => [0, 1, 2].map((i) => f.origin[i] + x * f.u[i] + y * f
 
 /**
  * Viewing frame for a projection over die faces [{origin,u,v,normal,flat}]:
- * dir (from the die towards the viewer), right/up across the picture, and the
- * picture's half size hw/hh (mm) and centre, so it covers every chosen face.
+ * dir (from the die toward the viewer), right/up across the picture, and the
+ * picture's half size hw/hh (mm) and center, so it covers every chosen face.
  */
 export function projectionFrame(faces, p, pic) {
   const chosen = p.faces.filter((fi) => faces[fi]?.flat?.length >= 3);
@@ -237,5 +237,5 @@ export function projectionFrame(faces, p, pic) {
 export function projectionPlacement(face, F) {
   return { hw: F.hw, hh: F.hh, toPic: (q) => { const P = to3(face, q); return [dot(P, F.right) - F.cx, dot(P, F.up) - F.cy]; } };
 }
-/** Is the face turned towards the viewer enough to carry the picture? */
+/** Is the face turned toward the viewer enough to carry the picture? */
 export const facesViewer = (face, F) => dot(face.normal, F.dir) > 0.08;

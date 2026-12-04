@@ -86,7 +86,7 @@ test('fit lets single digits grow larger than double digits', () => {
   assert.ok(one > twenty * 1.1, `1:${one} 20:${twenty}`);
 });
 
-test('fixed size is honoured exactly when it fits', () => {
+test('fixed size is honored exactly when it fits', () => {
   const plan = planLabels(settingsFor('d6', { mode: 'center', sizeMode: 'fixed', size: 5 }), font);
   for (const it of plan.items) assert.equal(it.scale, 5);
   assert.equal(plan.warnings.length, 0);
@@ -203,7 +203,7 @@ for (const [type, style, draftAngle] of [['d20', 'engrave', 15], ['d6', 'emboss'
   });
 }
 
-test('steep sharp edges: engravings and borders on neighbouring faces never meet inside an edge', () => {
+test('steep sharp edges: engravings and borders on neighboring faces never meet inside an edge', () => {
   for (const type of ['d3', 'd4', 'd4crystal', 'd6', 'd8', 'd7']) {
     for (const extra of [{ depth: 1.0 }, { border: 'double' }, { depth: 0.8, balance: true, border: 'line' }]) {
       const r = buildDieMesh(wasm, settingsFor(type, {}, { edges: 'sharp', style: 'engrave', ...extra }), font);
@@ -219,7 +219,7 @@ test('steep sharp edges: engravings and borders on neighbouring faces never meet
 
 test('drawing: engraved on every numbered face, per-face turn/mirror/off, kept inside the face and clear of numbers', () => {
   const ring = (cx, cy, r, n, rev) => Array.from({ length: n }, (_, i) => { const a = (rev ? -1 : 1) * i / n * Math.PI * 2; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
-  // A ring off-centre (so turning it moves it) and a bar wider than any face (so clipping shows).
+  // A ring off-center (so turning it moves it) and a bar wider than any face (so clipping shows).
   const contours = [ring(0.5, 0.5, 0.3, 32), ring(0.5, 0.5, 0.18, 24, true), [[-3, -0.8], [3, -0.8], [3, -0.6], [-3, -0.6]]];
   const vol = (drawing, type = 'd6') => {
     const r = buildDieMesh(wasm, settingsFor(type, {}, { drawing }), font);
