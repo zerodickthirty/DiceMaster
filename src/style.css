@@ -294,3 +294,6 @@ body.page-draw .status { bottom: 112px; }
 }
 .relief-box { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; margin-top: 4px; border-top: 1px solid var(--line); }
 .pic-thumb { display: block; max-width: 100%; border-radius: 4px; border: 1px solid var(--line); background: #fff; }
+.storage-bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.storage-bar > div { height: 100%; background: var(--accent); }
+.storage-bar > div.full { background: #c0392b; }

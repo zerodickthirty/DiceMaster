@@ -448,10 +448,29 @@ async function shareLink() {
   const usedPics = new Set();
   const scanPics = (fo) => { for (const o of Object.values(fo || {})) if (o?.relief?.id) usedPics.add(o.relief.id); };
   scanPics(snap.faceOverrides); snap.dice.forEach((d) => scanPics(d.faceOverrides));
-  snap.pictures = Object.fromEntries(Object.entries(snap.pictures || {}).filter(([id]) => usedPics.has(id)));
+  // Links carry a smaller copy of each picture; project files keep full quality.
+  snap.pictures = Object.fromEntries(Object.entries(snap.pictures || {}).filter(([id]) => usedPics.has(id)).map(([id, pic]) => [id, shrinkPicture(pic, SHARE_PICTURE_PX)]));
   const json = JSON.stringify({ app: 'DiceMaster', v: 1, settings: snap });
   const packed = typeof CompressionStream === 'function' ? 'z' + b64url.encode(await deflate(json, 'in')) : 'j' + b64url.encode(new TextEncoder().encode(json));
   return `${location.origin}${location.pathname}${SHARE_PREFIX}${packed}`;
+}
+
+const SHARE_PICTURE_PX = 128;
+/** A picture scaled down (box average) so its longest side is at most max px. */
+function shrinkPicture(pic, max) {
+  const k = max / Math.max(pic.w, pic.h);
+  if (k >= 1) return pic;
+  const w = Math.max(2, Math.round(pic.w * k)), h = Math.max(2, Math.round(pic.h * k));
+  const bin = atob(pic.data);
+  let out = '';
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const x0 = Math.floor((x * pic.w) / w), x1 = Math.max(x0 + 1, Math.floor(((x + 1) * pic.w) / w));
+    const y0 = Math.floor((y * pic.h) / h), y1 = Math.max(y0 + 1, Math.floor(((y + 1) * pic.h) / h));
+    let sum = 0, n = 0;
+    for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) { sum += bin.charCodeAt(yy * pic.w + xx); n++; }
+    out += String.fromCharCode(Math.round(sum / n));
+  }
+  return { ...pic, w, h, data: btoa(out) };
 }
 
 async function shareProject() {
@@ -459,12 +478,14 @@ async function shareProject() {
     const url = await shareLink();
     const custom = new Set([settings.fontKey, ...settings.dice.map(fontKeyOf)].filter((k) => !BUILTIN_FONTS.some((f) => f.key === k)));
     const fontNote = custom.size ? ' Custom fonts aren\'t included: those dice will use the default font unless the font is added there.' : '';
+    const picNote = Object.values(settings.faceOverrides || {}).some((o) => o.relief?.id) || settings.dice.some((d) => Object.values(d.faceOverrides || {}).some((o) => o.relief?.id))
+      ? ' Pictures go in the link at lower resolution; Save a project file to keep them sharp.' : '';
     const sizeNote = url.length > 30000 ? ' It\'s long (images make links big); some apps may cut it off, so Save a project file if it fails.' : '';
     let copied = false;
     try { await navigator.clipboard.writeText(url); copied = true; } catch { /* clipboard blocked */ }
     if (!copied && navigator.share) { try { await navigator.share({ title: settings.projectName, url }); copied = true; } catch { /* cancelled */ } }
     if (!copied) prompt('Copy this link:', url);
-    setStatus('ok', `${copied ? 'Link copied' : 'Link ready'} (${(url.length / 1024).toFixed(1)} KB).${fontNote}${sizeNote}`);
+    setStatus('ok', `${copied ? 'Link copied' : 'Link ready'} (${(url.length / 1024).toFixed(1)} KB).${fontNote}${picNote}${sizeNote}`);
   } catch (err) {
     setStatus('err', `Could not make a link: ${err.message}`);
   }
@@ -1074,6 +1095,8 @@ function buildPanel() {
     select(settings, 'pictureBg', [['transparent', 'Transparent'], ['stage', 'Like the Preview'], ['white', 'White']], { label: 'Picture background', onChange: picSave }),
     select(settings, 'pictureShape', [['view', 'Same as the Preview'], ['fit', 'Cropped to the Dice'], ['square', 'Square, Cropped to the Dice']], { label: 'Picture shape', onChange: picSave }),
   );
+  const [dStore, bStore] = section('Browser Storage', false, 'Your work is kept in this browser between visits. Pictures and images take the most room.');
+  renderStorage(bStore);
   const [dCore, bCore] = section('Blank cores', !!settings.core.enabled);
   const coreChanged = () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); rebuild(); };
   bCore.append(check(settings.core, 'enabled', {
@@ -1095,7 +1118,7 @@ function buildPanel() {
 
   const groups = {
     set: [dSet, dPre, dV], shape: [dDie, dEdge], numbers: [dTxt, dGly, dImg],
-    surface: [dEng, dBorder, dDraw, dRel, dBal], layout: [dLay, dFace], output: [dFiles, dPic, dCore],
+    surface: [dEng, dBorder, dDraw, dRel, dBal], layout: [dLay, dFace], output: [dFiles, dPic, dCore, dStore],
   };
   for (const [tab, title] of TABS) {
     const pane = document.createElement('div');
@@ -1843,6 +1866,51 @@ function pictureUpload(onFile, text) {
   lbl.className = 'upload'; lbl.textContent = text; lbl.appendChild(up);
   return lbl;
 }
+// ------------------------------------------------------------- storage --
+const STORAGE_BUDGET = 5 * 1024 * 1024; // what most browsers allow per site
+function storageUsed() {
+  let total = 0;
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('dicemaster')) total += (k.length + (localStorage.getItem(k) || '').length) * 2; } } catch { /* blocked */ }
+  return total;
+}
+/** Pictures and traced images no die in the set uses. */
+function unusedArt() {
+  syncActive();
+  const pics = new Set(), gfx = new Set();
+  const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'graphic' && typeof v === 'string') gfx.add(v); else if (k === 'relief' && v?.id) pics.add(v.id); else scan(v); } };
+  settings.dice.forEach((d) => scan(d.faceOverrides)); scan(settings.glyphs);
+  return { pictures: Object.keys(settings.pictures || {}).filter((id) => !pics.has(id)), graphics: Object.keys(settings.graphics || {}).filter((id) => !gfx.has(id)) };
+}
+function renderStorage(body) {
+  body.innerHTML = '';
+  const used = storageUsed();
+  const pct = Math.min(100, (used / STORAGE_BUDGET) * 100);
+  const sizeOf = (o) => JSON.stringify(o || {}).length * 2;
+  const mb = (b) => `${(b / 1024 / 1024).toFixed(b < 1024 * 1024 ? 2 : 1)} MB`;
+  const bar = document.createElement('div');
+  bar.className = 'storage-bar';
+  bar.innerHTML = `<div style="width:${pct.toFixed(1)}%" class="${pct > 85 ? 'full' : ''}"></div>`;
+  const p = document.createElement('p');
+  p.className = 'muted small';
+  p.textContent = `About ${mb(used)} of roughly ${mb(STORAGE_BUDGET)} used · pictures ${mb(sizeOf(settings.pictures))}, images ${mb(sizeOf(settings.graphics) + sizeOf(imageSources))}.`;
+  body.append(bar, p);
+  const un = unusedArt();
+  const n = un.pictures.length + un.graphics.length;
+  const clean = document.createElement('button');
+  clean.type = 'button';
+  clean.textContent = n ? `Remove ${n} Unused Picture${n > 1 ? 's' : ''}/Image${n > 1 ? 's' : ''}` : 'Nothing Unused to Remove';
+  clean.disabled = !n;
+  clean.title = n ? [...un.pictures.map((id) => settings.pictures[id].name), ...un.graphics.map((id) => settings.graphics[id].name)].join(', ') : '';
+  clean.onclick = () => {
+    for (const id of un.pictures) delete settings.pictures[id];
+    for (const id of un.graphics) { delete settings.graphics[id]; delete imageSources[id]; }
+    saveImages();
+    rebuild(); buildPanel();
+    setStatus('ok', `Removed ${n} unused picture${n > 1 ? 's' : ''}/image${n > 1 ? 's' : ''}. Undo brings them back.`);
+  };
+  body.append(clean);
+}
+
 /** After any picture change: rebuild, and redraw whichever page is showing. structural: controls changed too. */
 function afterPictureChange(structural = false) {
   rebuild();
