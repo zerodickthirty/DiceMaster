@@ -37,7 +37,7 @@ const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all pro
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
-const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -46,7 +46,7 @@ const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d1
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
-  Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', showOverlay: true, showWire: false,
+  Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', finish: 'painted', showOverlay: true, showWire: false,
     viewMode: 'single', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set', presets: mergePresets([]) });
   s.dice = STANDARD_SET.map(makeDie);
   s.activeDie = s.dice[s.dice.length - 1].id; // d20
@@ -186,7 +186,7 @@ function toggleHistory(force) {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -687,6 +687,7 @@ const viewer = new Viewer($('#view'));
 viewer.setColor(settings.color);
 viewer.setInk(settings.ink || '#1f2a44');
 viewer.setWireframe(settings.showWire);
+viewer.setFinish(settings.finish || 'painted');
 viewer.setBanana(!!settings.showBanana);
 viewer.setOverlays(settings.showOverlay);
 viewer.setCoreColor(settings.coreColor || '#d9a441');
@@ -1007,6 +1008,8 @@ function buildPanel() {
   bV.append(
     field('Die color', color),
     field('Number color (preview only)', ink),
+    seg(settings, 'finish', [['painted', 'Painted'], ['plain', 'Unpainted']], { label: 'Finish', onChange: () => { viewer.setFinish(settings.finish); save(); },
+      hint: 'Painted: cuts filled with the number colour and the surface wiped clean, the usual way to finish dice. Picture cuts are shaded by depth, as paint pools deepest in the darkest parts.\nUnpainted: plain resin, so you can judge how the cuts read from their shadows alone.' }),
     check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
     check(settings, 'showBanana', { label: 'Banana for scale (Whole Set view)', onChange: () => { viewer.setBanana(settings.showBanana); save(); },
       hint: 'Lays an 18 cm banana under the dice in the Whole Set view, so you can see how big they really are. It also appears in pictures of the set.' }),

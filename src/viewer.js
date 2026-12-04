@@ -102,13 +102,15 @@ export class Viewer {
     for (const it of this.items.values()) if (it.coreMesh) it.coreMesh.visible = on;
   }
   setInk(hex) { this.inkColor.set(hex); for (const it of this.items.values()) this.applyColors(it); }
+  /** 'painted': ink in the cuts (pictures shaded by depth); 'plain': unpainted resin, everything in the die colour. */
+  setFinish(f) { this.finish = f; for (const it of this.items.values()) this.applyColors(it); }
 
   applyColors(it) {
     const g = it.mesh.geometry;
     const n = g.attributes.position.count;
     let col = g.attributes.color;
     if (!col || col.count !== n) { col = new THREE.BufferAttribute(new Float32Array(n * 3), 3); g.setAttribute('color', col); }
-    const a = col.array, tl = it.triLabel;
+    const a = col.array, tl = this.finish === 'plain' ? null : it.triLabel;
     const pos = g.attributes.position.array;
     // Picture reliefs (label 2): shade from body colour at the surface to ink
     // at the deepest cut, so the picture reads in the preview.
