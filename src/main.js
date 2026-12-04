@@ -1929,12 +1929,16 @@ function renderReliefControls(el, fi) {
         hint: 'How deep the darkest parts are cut. White stays at the surface. Deeper reliefs show more contrast but keep further from sharp edges.' }),
       num(T, 'contrast', { label: 'Contrast', min: 0.5, max: 3, step: 0.05, unit: '×', onChange: () => set({ contrast: T.contrast }),
         hint: 'Above 1 pushes mid-greys toward white and black for a punchier relief.' }),
+      num(T, 'soften', { label: 'Soften', min: 0, max: 8, step: 1, unit: 'px', onChange: () => set({ soften: T.soften }),
+        hint: 'Blurs the picture slightly before cutting, so hard edges come out as smooth slopes instead of steps. 0 keeps every pixel sharp.' }),
       check(T, 'invert', { label: 'Light parts deeper (invert)', onChange: () => set({ invert: T.invert }),
         hint: 'Cut light areas deepest instead, e.g. for a lithophane in translucent resin lit from behind.' }),
       seg(T, 'fit', [['cover', 'Fill face'], ['contain', 'Whole picture']], { label: 'Fit', onChange: () => set({ fit: T.fit }),
         hint: 'Fill face: the picture covers the whole face (edges of the picture may be cropped).\nWhole picture: all of it fits inside the face, leaving plain surface around it.' }),
       num(T, 'rot', { label: 'Turn', min: -180, max: 180, step: 1, unit: '°', onChange: () => set({ rot: T.rot }) }),
-      num(T, 'zoom', { label: 'Zoom', min: 0.5, max: 4, step: 0.05, unit: '×', onChange: () => set({ zoom: T.zoom }) }),
+      num(T, 'zoom', { label: 'Zoom', min: 0.5, max: 4, step: 0.05, unit: '×', onChange: () => set({ zoom: T.zoom }),
+        hint: 'Drag the picture on the face to move it.' }),
+      ...((T.ox || T.oy) ? [Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Reset Position', onclick: () => { ov.relief = { ...ov.relief }; delete ov.relief.ox; delete ov.relief.oy; commit(true); } })] : []),
       ...(T.number === 'behind' ? [num(T, 'clear', { label: 'Space around number', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: () => set({ clear: T.clear }) })] : []),
       num(T, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: () => set({ margin: T.margin }),
         hint: 'On sharp edges the picture may be kept further in so neighbouring faces don\'t meet inside the edge.' }),
@@ -2446,6 +2450,14 @@ drawPage = createDrawPage({
   status: setStatus,
   pictures: {
     controls: (el, fi) => renderReliefControls(el, fi),
+    // Dragging a picture: live preview while moving, rebuild when let go.
+    move: (fi, ox, oy, final) => {
+      const ov = settings.faceOverrides[fi];
+      if (!ov?.relief) return;
+      ov.relief = { ...ov.relief, ox, oy };
+      if (!ox) delete ov.relief.ox; if (!oy) delete ov.relief.oy;
+      if (final) afterPictureChange(true);
+    },
     library: (el, fi) => renderPictures(el, fi),
     detail: (el) => { if (Object.keys(settings.pictures || {}).length) el.append(num(settings, 'reliefRes', { label: 'Picture detail', min: 0.08, max: 0.5, step: 0.01, unit: 'mm', onChange: () => rebuild(),
       hint: 'Distance between height samples (applies to every picture). Smaller shows finer detail but makes bigger files and slower builds. Most printers can\'t show much below 0.1 mm.' })); },

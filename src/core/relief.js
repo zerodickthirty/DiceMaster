@@ -6,9 +6,10 @@
  * base64 string of w*h grey bytes (0 = black, 255 = white), row 0 at the top.
  * A face's relief settings (faceOverrides[fi].relief):
  *   { id, number: 'behind' | 'replace', depth, invert, fit: 'cover' | 'contain',
- *     rot (degrees), zoom, clear (mm kept around the number), margin (mm) }
+ *     rot (degrees), zoom, clear (mm kept around the number), margin (mm),
+ *     soften (blur radius in picture pixels), ox, oy (offset in face radii) }
  */
-export const RELIEF_DEFAULTS = { number: 'behind', depth: 0.8, invert: false, fit: 'cover', rot: 0, zoom: 1, clear: 0.4, margin: 0.4, contrast: 1 };
+export const RELIEF_DEFAULTS = { number: 'behind', depth: 0.8, invert: false, fit: 'cover', rot: 0, zoom: 1, clear: 0.4, margin: 0.4, contrast: 1, soften: 1, ox: 0, oy: 0 };
 export const reliefOf = (ov, pictures) => {
   const r = ov?.relief;
   if (!r?.id || !pictures?.[r.id]?.data) return null;
@@ -26,6 +27,44 @@ function greyOf(pic) {
     for (let i = 0; i < bin.length; i++) g[i] = bin.charCodeAt(i);
     if (greyCache.size > 16) greyCache.delete(greyCache.keys().next().value);
     greyCache.set(pic.data, g);
+  }
+  return g;
+}
+
+/** Box blur, run 3 times (close to a Gaussian), of radius r pixels. */
+function blur(src, w, h, r) {
+  let a = Float32Array.from(src), b = new Float32Array(w * h);
+  const R = Math.max(0, Math.round(r));
+  if (!R) return a;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++) {
+      let acc = 0;
+      for (let x = -R; x <= R; x++) acc += a[y * w + Math.min(w - 1, Math.max(0, x))];
+      for (let x = 0; x < w; x++) {
+        b[y * w + x] = acc / (2 * R + 1);
+        acc += a[y * w + Math.min(w - 1, x + R + 1)] - a[y * w + Math.max(0, x - R)];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let y = -R; y <= R; y++) acc += b[Math.min(h - 1, Math.max(0, y)) * w + x];
+      for (let y = 0; y < h; y++) {
+        a[y * w + x] = acc / (2 * R + 1);
+        acc += b[Math.min(h - 1, y + R + 1) * w + x] - b[Math.max(0, y - R) * w + x];
+      }
+    }
+  }
+  return a;
+}
+const softCache = new Map();
+/** Grey values (0..255) after softening, as used for cutting and the preview. */
+export function greyFor(pic, soften = RELIEF_DEFAULTS.soften) {
+  const key = `${pic.data.length}:${pic.data.slice(0, 48)}:${pic.data.slice(-48)}:${soften}`;
+  let g = softCache.get(key);
+  if (!g) {
+    g = blur(greyOf(pic), pic.w, pic.h, soften);
+    if (softCache.size > 16) softCache.delete(softCache.keys().next().value);
+    softCache.set(key, g);
   }
   return g;
 }
@@ -64,7 +103,11 @@ export function reliefPlacement(area, c, pic, r) {
     hh = need;
   }
   hh /= Math.max(0.05, r.zoom);
-  return { c, cos, sin, hw: hh * aspect, hh, toPic };
+  // Dragged position: moves the picture without resizing it.
+  const R = r.R || 1;
+  const c2 = [c[0] + (r.ox || 0) * R, c[1] + (r.oy || 0) * R];
+  const toPic2 = ([x, y]) => { const dx = x - c2[0], dy = y - c2[1]; return [dx * cos + dy * sin, -dx * sin + dy * cos]; };
+  return { c: c2, cos, sin, hw: hh * aspect, hh, toPic: toPic2 };
 }
 
 /**
@@ -74,7 +117,7 @@ export function reliefPlacement(area, c, pic, r) {
  */
 export function reliefCutter(wasm, area, pic, r, place, { res = 0.2, top = 0.3 } = {}) {
   const { Manifold, Mesh } = wasm;
-  const grey = greyOf(pic);
+  const grey = greyFor(pic, r.soften);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of area) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   x0 -= res; y0 -= res; x1 += res; y1 += res;

@@ -744,7 +744,8 @@ export function buildDieMesh(wasm, settings, font) {
       const area = insetPolygon(face.flat, m);
       if (!area || area.length < 3) continue;
       const pic = settings.pictures[r.id];
-      const place = reliefPlacement(area, faceDrawFrame(face).c, pic, r);
+      const fr = faceDrawFrame(face);
+      const place = reliefPlacement(area, fr.c, pic, { ...r, R: fr.R });
       const box = keep(reliefCutter(wasm, area, pic, r, place, { res: Math.max(0.05, settings.reliefRes || 0.2) }));
       const prism = keep(keep(Manifold.extrude(areaCs, r.depth + 2)).translate([0, 0, -r.depth - 1]));
       const cut = keep(box.intersect(prism));

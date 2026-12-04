@@ -14,7 +14,7 @@ import { faceDrawFrame, drawingHas } from './core/build.js';
 import { insetPolygon } from './core/layout.js';
 import { DICE } from './core/dice.js';
 import { unfold, faceAdjacency, hinge } from './core/net.js';
-import { reliefOf, reliefPlacement } from './core/relief.js';
+import { reliefOf, reliefPlacement, greyFor } from './core/relief.js';
 
 const TRACE_PX = 1024;
 
@@ -235,16 +235,16 @@ export function createDrawPage(ctx) {
   // Picture relief preview: the picture as ink, stronger where it's cut deeper.
   const inkCache = new Map();
   function inkImage(pic, r, ink) {
-    const key = `${pic.data.length}:${pic.data.slice(0, 64)}:${r.invert}:${r.contrast}:${ink}`;
+    const key = `${pic.data.length}:${pic.data.slice(0, 64)}:${r.invert}:${r.contrast}:${r.soften}:${ink}`;
     let c = inkCache.get(key);
     if (c) return c;
     c = document.createElement('canvas'); c.width = pic.w; c.height = pic.h;
     const g = c.getContext('2d'); const im = g.createImageData(pic.w, pic.h);
-    const bin = atob(pic.data);
+    const grey = greyFor(pic, r.soften);
     const n = parseInt((ink || '#1f2a44').slice(1), 16);
     const k = Math.max(0.1, r.contrast || 1);
     for (let i = 0; i < pic.w * pic.h; i++) {
-      const lum = bin.charCodeAt(i) / 255;
+      const lum = grey[i] / 255;
       let dark = r.invert ? lum : 1 - lum;
       dark = Math.min(1, Math.max(0, (dark - 0.5) * k + 0.5));
       im.data[i * 4] = (n >> 16) & 255; im.data[i * 4 + 1] = (n >> 8) & 255; im.data[i * 4 + 2] = n & 255; im.data[i * 4 + 3] = Math.round(dark * 235);
@@ -263,7 +263,7 @@ export function createDrawPage(ctx) {
     const area = insetPolygon(face.flat, m);
     if (!area || area.length < 3) return;
     const pic = s.pictures[r.id];
-    const pl = reliefPlacement(area, geo.frames[fi].c, pic, r);
+    const pl = reliefPlacement(area, geo.frames[fi].c, pic, { ...r, R: geo.frames[fi].R });
     const layer = scratch(g.canvas.width, g.canvas.height, 'relief');
     const lg = layer.getContext('2d');
     lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, layer.width, layer.height);
@@ -392,6 +392,7 @@ export function createDrawPage(ctx) {
   function drawBig() {
     for (const b of viewBtns) b.classList.toggle('on', b.dataset.v === st.view);
     stage.classList.toggle('draw-net', st.view === 'net');
+    canvas.style.cursor = st.mode === 'picture' ? (st.drag ? 'grabbing' : 'grab') : 'crosshair';
     if (!geo || st.sel == null) { view = null; return; }
     view = st.view === 'net' ? renderNet(canvas) : renderFace(canvas, st.sel, { big: true });
   }
@@ -434,7 +435,16 @@ export function createDrawPage(ctx) {
     // In the unfolded view, draw on whichever face the pointer is on (it becomes the selected face).
     const hit = view.faceAt(pxOf(e));
     if (hit == null) return;
-    if (st.mode === 'picture') { if (hit !== st.sel) { st.sel = hit; renderAll(); } return; }
+    if (st.mode === 'picture') {
+      if (hit !== st.sel) { st.sel = hit; renderAll(); return; }
+      // Drag the selected face's picture to move it.
+      const S0 = ctx.state();
+      const r = reliefOf(S0.faceOverrides?.[hit], S0.pictures);
+      if (!r) return;
+      canvas.setPointerCapture(e.pointerId);
+      st.drag = { id: e.pointerId, fi: hit, start: apply2(invert(view.P(hit)), pxOf(e)), ox: r.ox || 0, oy: r.oy || 0 };
+      return;
+    }
     if (hit !== st.sel) { st.sel = hit; renderPanel(); renderStrip(); }
     if (ft(st.sel).off && st.where !== 'here') { drawBig(); return; }
     ensureDraft();
@@ -473,6 +483,14 @@ export function createDrawPage(ctx) {
     return out;
   }
   canvas.addEventListener('pointermove', (e) => {
+    if (st.drag && st.drag.id === e.pointerId) {
+      const D = st.drag, R = geo.frames[D.fi].R;
+      const q = apply2(invert(view.P(D.fi)), pxOf(e));
+      const ox = Math.round((D.ox + (q[0] - D.start[0]) / R) * 1000) / 1000, oy = Math.round((D.oy + (q[1] - D.start[1]) / R) * 1000) / 1000;
+      ctx.pictures.move(D.fi, ox, oy, false);
+      drawBig();
+      return;
+    }
     if (!st.stroke || st.stroke.id !== e.pointerId) return;
     if (st.stroke.free) {
       const px = pxOf(e), S = st.stroke, main = S.list[0];
@@ -500,6 +518,12 @@ export function createDrawPage(ctx) {
     drawBig();
   });
   const finish = (e) => {
+    if (st.drag && st.drag.id === e.pointerId) {
+      const D = st.drag; st.drag = null;
+      const r = reliefOf(ctx.state().faceOverrides?.[D.fi], ctx.state().pictures);
+      if (r) ctx.pictures.move(D.fi, r.ox || 0, r.oy || 0, true);
+      return;
+    }
     if (!st.stroke || st.stroke.id !== e.pointerId) return;
     const d = ensureDraft();
     const round = (p) => [Math.round(p[0] * 1e4) / 1e4, Math.round(p[1] * 1e4) / 1e4];
