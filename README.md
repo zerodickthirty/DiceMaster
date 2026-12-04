@@ -48,6 +48,12 @@ One picture can be spread over several faces so it lines up when the die is seen
 
 ![Across Faces: the picture as seen from the viewing angle, and how it's stretched over each face in the Unfolded view](docs/images/projected-picture.png)
 
+#### Copy to other dice
+Both modes of the Graphics page have **Copy to Other Dice**: tick dice in the set (or **All**) and copy this die's drawing or pictures to them, replacing theirs.
+- **Drawing:** the repeated drawing is measured in face sizes, so it fits any die. Per-face turns, blank faces and single-face strokes only go to dice of the same shape.
+- **Pictures:** to the same shape, face for face; to other shapes, onto the face with the same number (you're told about any that have no match, e.g. a D6's 4 on a D%). A projected picture only goes to the same shape.
+- Undo reverses a copy in one step.
+
 ### Draw on the faces
 The **Graphics** page (switch at the top of the panel), in **Drawing** mode, shows one face of the die, flat. Draw on it with a pen, straight lines or an eraser, and the drawing appears on every numbered face. The strip below shows each face's copy:
 

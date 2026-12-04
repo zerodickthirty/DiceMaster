@@ -2655,6 +2655,103 @@ function renderDrawingSection(body) {
 const drawKeyOf = (d) => (d ? JSON.stringify({ s: d.strokes, f: d.faces, c: d.clear, m: d.margin, ...(d.depth != null ? { d: d.depth } : {}) }) : undefined);
 
 /** Put the Graphics page's traced drawing on the active die (null: take it off). */
+// ------------------------------------------------------ copy graphics --
+/**
+ * Copy the active die's drawing or pictures to other dice in the set.
+ * Drawings live in face-relative units, so the repeated drawing fits any die;
+ * per-face turns, blank faces and "only where I drew it" strokes belong to
+ * particular faces, so they only go to dice of the same type. Pictures go
+ * face by face: same type by position, otherwise to the face with the same
+ * number. A projected picture only goes to dice of the same type.
+ */
+function copyGraphics(kind, targetIds) {
+  syncActive();
+  const src = activeEntry();
+  const srcNames = results.get(src.id)?.faceNames || lastFaceNames || [];
+  const notes = [];
+  let n = 0;
+  for (const id of targetIds) {
+    const t = settings.dice.find((d) => d.id === id);
+    if (!t || t === src) continue;
+    const same = t.type === src.type;
+    const name = dieName(t);
+    if (kind === 'drawing') {
+      const dr = src.drawing ? structuredClone(src.drawing) : null;
+      if (dr && !same) {
+        delete dr.faces; delete dr.free;
+        if (dr.draft) { dr.draft = { ...dr.draft, strokes: (dr.draft.strokes || []).filter((x) => !x.free), faces: {} }; }
+        if (src.drawing.free && Object.keys(src.drawing.free).length) notes.push(`${name}: strokes drawn on single faces stay on the ${dieName(src)} (different shape)`);
+      }
+      t.drawing = dr;
+      n++;
+    } else {
+      const fo = { ...(t.faceOverrides || {}) };
+      // Clear the target's own pictures first, so it ends up matching.
+      for (const k of Object.keys(fo)) { if (fo[k]?.relief) { fo[k] = { ...fo[k] }; delete fo[k].relief; if (!Object.keys(fo[k]).length) delete fo[k]; } }
+      const tNames = results.get(t.id)?.faceNames;
+      let placed = 0, missed = 0;
+      for (const [k, ov] of Object.entries(src.faceOverrides || {})) {
+        if (!ov?.relief) continue;
+        let j = +k;
+        if (!same) {
+          const label = srcNames[+k];
+          j = tNames ? tNames.findIndex((x) => x === label) : -1;
+          if (j < 0) { missed++; continue; }
+        }
+        fo[j] = { ...(fo[j] || {}), relief: structuredClone(ov.relief) };
+        placed++;
+      }
+      t.faceOverrides = fo;
+      if (missed) notes.push(`${name}: ${missed} picture${missed > 1 ? 's' : ''} had no face with the same number${tNames ? '' : ' (build that die once, then copy again)'}`);
+      if (src.projection?.id) {
+        if (same) t.projection = structuredClone(src.projection);
+        else notes.push(`${name}: the projected picture only copies to the same kind of die`);
+      } else if (same) t.projection = null;
+      n++;
+    }
+  }
+  save();
+  const msg = `Copied the ${kind === 'drawing' ? 'drawing' : 'pictures'} from ${dieName(src)} to ${n} di${n === 1 ? 'e' : 'ce'}. Undo reverses it.${notes.length ? ` ${notes.join('; ')}.` : ''}`;
+  // After the build, so its own status line doesn't replace this one.
+  requestBuild({ all: true }).then(() => setStatus(notes.length ? 'warn' : 'ok', msg));
+  if (drawPage?.active) drawPage.refresh();
+}
+/** "Copy to other dice" controls for the Graphics page. */
+function renderCopyGraphics(el, kind) {
+  const others = settings.dice.filter((d) => d.id !== settings.activeDie);
+  if (!others.length) { el.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Add more dice to the set to copy this to them.' })); return; }
+  const src = activeEntry();
+  const has = kind === 'drawing' ? drawingHas(src.drawing) || !!src.drawing?.draft?.strokes?.length
+    : Object.values(src.faceOverrides || {}).some((o) => o?.relief) || !!src.projection?.id;
+  const hint = document.createElement('p');
+  hint.className = 'muted small';
+  hint.textContent = kind === 'drawing'
+    ? 'The drawing (and its unapplied draft) replaces each chosen die\'s drawing, scaled to its faces. Per-face turns and single-face strokes only go to dice of the same shape.'
+    : 'Replaces each chosen die\'s pictures. Same shape: face for face. Other shapes: onto the face with the same number. Projected pictures only go to the same shape.';
+  const pick = new Set();
+  const list = document.createElement('div');
+  list.className = 'copy-dice';
+  const go = document.createElement('button');
+  go.type = 'button';
+  const upd = () => { go.disabled = !pick.size || !has; go.textContent = pick.size ? `Copy to ${pick.size} Di${pick.size === 1 ? 'e' : 'ce'}` : 'Choose Dice to Copy To'; };
+  for (const d of others) {
+    const lbl = document.createElement('label');
+    lbl.className = 'check';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.onchange = () => { if (cb.checked) pick.add(d.id); else pick.delete(d.id); upd(); };
+    lbl.append(cb, ` ${dieName(d)}${d.type === src.type ? '' : ''}`);
+    list.append(lbl);
+  }
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button'; allBtn.className = 'link'; allBtn.textContent = 'All';
+  allBtn.onclick = () => { for (const cb of list.querySelectorAll('input')) { cb.checked = true; cb.onchange(); } };
+  go.onclick = () => { copyGraphics(kind, [...pick]); };
+  upd();
+  if (!has) hint.textContent = kind === 'drawing' ? 'This die has no drawing yet.' : 'This die has no pictures yet.';
+  el.append(hint, list, allBtn, go);
+}
+
 function applyDrawing(applied) {
   const draft = settings.drawing?.draft;
   settings.drawing = applied ? { ...applied, draft } : (draft ? { draft } : null);
@@ -2701,6 +2798,7 @@ drawPage = createDrawPage({
   activateDie: (id) => activateDie(id),
   apply: applyDrawing,
   back: () => setPage('design'),
+  copyTo: (el, kind) => renderCopyGraphics(el, kind),
   status: setStatus,
   pictures: {
     controls: (el, fi) => renderReliefControls(el, fi),

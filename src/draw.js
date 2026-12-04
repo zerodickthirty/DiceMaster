@@ -776,7 +776,9 @@ export function createDrawPage(ctx) {
     );
 
     note.replaceChildren(floorNote(opts.margin));
-    p.append(dT, dF, dE);
+    const [dC, bC] = ui.section('Copy to other dice', false);
+    ctx.copyTo(bC, 'drawing');
+    p.append(dT, dF, dE, dC);
     function floorNote(margin) {
       const floor = geo ? Math.max(0, ...geo.drawable.map((i) => geo.floor[i] || 0)) : 0;
       if (floor <= Math.max(0, margin) + 0.005) return '';
@@ -819,7 +821,9 @@ export function createDrawPage(ctx) {
     const [dL, bL] = ui.section('Pictures', true);
     ctx.pictures.library(bL, st.sel);
     ctx.pictures.detail(bL);
-    p.append(dF, dL);
+    const [dC, bC] = ui.section('Copy to other dice', false);
+    ctx.copyTo(bC, 'pictures');
+    p.append(dF, dL, dC);
     const bar = document.createElement('div');
     bar.className = 'actions draw-actions';
     bar.append(btn('Back to Design', () => ctx.back(), '', 'link'));
@@ -878,7 +882,9 @@ export function createDrawPage(ctx) {
     const [dL, bL] = ui.section('Pictures', !has);
     ctx.pictures.library(bL, st.sel, { projection: true });
     ctx.pictures.detail(bL);
-    p.append(dP, dL);
+    const [dC, bC] = ui.section('Copy to other dice', false);
+    ctx.copyTo(bC, 'pictures');
+    p.append(dP, dL, dC);
     const bar = document.createElement('div');
     bar.className = 'actions draw-actions';
     bar.append(btn('Back to Design', () => ctx.back(), '', 'link'));
