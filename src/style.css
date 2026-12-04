@@ -108,7 +108,7 @@ button.link.danger { color: var(--err); }
 
 .project-bar { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 .project-bar input { flex: 1 1 100%; min-width: 0; font-weight: 600; }
-.project-bar #newProject { margin-left: auto; }
+
 .project-bar button:not(.link), .project-bar .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line);
   background: var(--bg); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
 .dice-list { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -385,3 +385,27 @@ body.page-balance .balance-stage { display: flex; flex-direction: column; positi
 .units-toggle { flex: none; font-size: 12px; border-radius: 6px; }
 .units-toggle button { padding: 3px 9px; font-weight: 600; color: var(--muted); }
 .units-toggle button.on { background: var(--accent); color: #fff; }
+
+/* ---- Header menus: Project, Preferences ---- */
+.menu-wrap { position: relative; }
+.pop-menu { position: absolute; z-index: 40; top: calc(100% + 6px); background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 6px; max-height: 75vh; overflow: auto; }
+.pop-menu[hidden] { display: none; }
+.project-menu { left: 0; width: 280px; display: flex; flex-direction: column; }
+.project-menu > button, .project-menu > .menu-item { border: 0; background: none; text-align: left; padding: 7px 8px; border-radius: 6px; font: inherit; font-weight: 500; color: var(--text); cursor: pointer; }
+.project-menu > button:hover, .project-menu > .menu-item:hover { background: var(--accent-soft); color: var(--accent); }
+.project-menu .em-head { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.storage-box { padding: 2px 8px 6px; font-size: 13px; }
+.prefs-pop { right: 0; width: 300px; padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+.title-row .menu-wrap { flex: none; }
+.title-row h1 { margin-right: auto; }
+#prefsBtn { font-size: 16px; }
+.em-opts summary { cursor: pointer; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; padding: 6px 8px; list-style: none; }
+.em-opts summary::before { content: '▸ '; }
+.em-opts[open] summary::before { content: '▾ '; }
+#exportOptsBody { display: flex; flex-direction: column; gap: 10px; padding: 4px 8px 8px; }
+.export-menu { min-width: 280px; }
+.project-bar .project-menu > button { border: 0; padding: 7px 8px; background: none; }
+.project-bar > .menu-wrap { margin-left: auto; }
+#prefsBtn { padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; line-height: 1; }
+.balance-head .pdf-btn { flex: none; width: auto; font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }

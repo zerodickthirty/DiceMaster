@@ -23,16 +23,27 @@
           <div id="unitsToggle" class="seg units-toggle" role="group" aria-label="Units" title="Show lengths in millimeters or inches (files are always saved in millimeters)">
             <button type="button" data-units="mm">mm</button><button type="button" data-units="in">in</button>
           </div>
+          <div class="menu-wrap">
+            <button type="button" id="prefsBtn" class="icon" title="Preferences: preview colors, finish and view options (kept in this browser)" aria-label="Preferences" aria-haspopup="true" aria-expanded="false">⚙</button>
+            <div id="prefsPop" class="pop-menu prefs-pop" role="dialog" aria-label="Preferences" hidden></div>
+          </div>
         </div>
         <div class="project-bar">
           <input id="projectName" type="text" aria-label="Project name" placeholder="Project name" />
           <button type="button" id="undoBtn" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
           <button type="button" id="redoBtn" class="icon" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>↷</button>
           <button type="button" id="historyBtn" class="icon" title="History: every change, click one to go back to it" aria-label="History" disabled>☰</button>
-          <button type="button" id="saveProject" title="Download this project (all dice, glyphs, images and custom font) as a .dicemaster.json file">Save</button>
-          <label class="btn" title="Open a .dicemaster.json project file">Open<input id="openProject" type="file" accept=".json,application/json" hidden /></label>
-          <button type="button" id="shareProject" title="Copy a link that opens this dice set (fonts you uploaded or installed aren't included)">Share</button>
-          <button type="button" id="newProject" class="link">New</button>
+          <div class="menu-wrap">
+            <button type="button" id="projectBtn" aria-haspopup="true" aria-expanded="false" aria-controls="projectMenu">Project ▾</button>
+            <div id="projectMenu" class="pop-menu project-menu" role="menu" hidden>
+              <button type="button" role="menuitem" id="saveProject" data-close title="Download this project (all dice, glyphs, images and custom font) as a .dicemaster.json file">Save to File</button>
+              <label class="menu-item" role="menuitem" title="Open a .dicemaster.json project file">Open File…<input id="openProject" type="file" accept=".json,application/json" hidden /></label>
+              <button type="button" role="menuitem" id="shareProject" data-close title="Copy a link that opens this dice set (fonts you uploaded or installed aren't included)">Copy Share Link</button>
+              <button type="button" role="menuitem" id="newProject" data-close>New Project</button>
+              <div class="em-head">Browser Storage</div>
+              <div id="storageBox" class="storage-box"></div>
+            </div>
+          </div>
         </div>
         <nav class="page-switch" role="tablist" aria-label="Page">
           <button type="button" role="tab" data-page="design" class="on" aria-selected="true">Design</button>
@@ -68,8 +79,12 @@
             <div class="em-group" id="exportCores" hidden></div>
             <div class="em-group">
               <div class="em-head">Picture</div>
-              <button type="button" role="menuitem" id="exportPng" title="Save a picture of what the preview shows, without margins or selection marks. Size and background are in Output › Picture.">Picture (PNG)</button>
+              <button type="button" role="menuitem" id="exportPng" title="Save a picture of what the preview shows, without margins or selection marks. Size, background and shape are under Options below.">Picture (PNG)</button>
             </div>
+            <details class="em-group em-opts" id="exportOpts">
+              <summary>Options</summary>
+              <div id="exportOptsBody"></div>
+            </details>
           </div>
         </div>
         <button type="button" id="resetAll" class="link">Reset Settings</button>

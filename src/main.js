@@ -1017,12 +1017,13 @@ function layoutControls(L, onChange, el) {
 
 let panelRefs = null;
 let searchQuery = '';
-const TABS = [['set', 'Set'], ['shape', 'Shape'], ['numbers', 'Numbers'], ['surface', 'Surface'], ['layout', 'Layout'], ['output', 'Output']];
+const TABS = [['dice', 'Dice'], ['numbers', 'Numbers'], ['surface', 'Surface']];
+// Old tab names (saved in projects and this browser) and where they went.
+const TAB_MOVED = { set: 'dice', shape: 'dice', layout: 'numbers', output: 'dice' };
 // Per-die override groups, one per section (each has its own "Reset to Set").
 const FONT_KEYS = ['fontKey', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark'];
-const ENGRAVE_KEYS = ['style', 'depth', 'draftAngle', 'engraveStyle', 'vAngle', 'outlineWidth'];
+const ENGRAVE_KEYS = ['style', 'depth', 'draftAngle', 'engraveStyle', 'vAngle', 'outlineWidth', 'balance'];
 const BORDER_KEYS = ['border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance'];
-const BALANCE_KEYS = ['balance'];
 
 function showTab(tab) {
   settings.panelTab = tab;
@@ -1038,10 +1039,12 @@ function showTab(tab) {
 function buildPanel() {
   const root = $('#controls');
   root.innerHTML = '';
+  settings.panelTab = TAB_MOVED[settings.panelTab] || settings.panelTab;
   if (!TABS.some(([t]) => t === settings.panelTab)) {
     let saved = null;
     try { saved = localStorage.getItem('dicemaster.tab'); } catch { /* ignore */ }
-    settings.panelTab = TABS.some(([t]) => t === saved) ? saved : 'set';
+    saved = TAB_MOVED[saved] || saved;
+    settings.panelTab = TABS.some(([t]) => t === saved) ? saved : 'dice';
   }
   // In "This Die" scope, keep the override markers current as values change.
   const onChange = () => { rebuild(); if (settings.editScope === 'die') queueMicrotask(refreshOverrideUI); };
@@ -1058,22 +1061,6 @@ function buildPanel() {
   renderSet(bSet);
   const [dPre, bPre] = section('Style presets', false);
   renderPresets(bPre, dieScope);
-  const [dV, bV] = section('Preview', false);
-  const color = colorWheel(settings.color, (c) => { settings.color = c; viewer.setColor(c); save(); }, { label: 'Die color' });
-  const ink = colorWheel(settings.ink || '#1f2a44', (c) => { settings.ink = c; viewer.setInk(c); save(); }, { label: 'Number color' });
-  bV.append(
-    field('Die color', color),
-    field('Number color (preview only)', ink),
-    seg(settings, 'finish', [['painted', 'Painted'], ['plain', 'Unpainted']], { label: 'Finish', onChange: () => { viewer.setFinish(settings.finish); save(); },
-      hint: 'Painted: cuts filled with the number color and the surface wiped clean, the usual way to finish dice. Picture cuts are shaded by depth, as paint pools deepest in the darkest parts.\nUnpainted: plain resin, so you can judge how the cuts read from their shadows alone.' }),
-    check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
-    check(settings, 'showBanana', { label: 'Banana for scale (Whole Set view)', onChange: () => { viewer.setBanana(settings.showBanana); save(); },
-      hint: 'Lays an 18 cm banana under the dice in the Whole Set view, so you can see how big they really are. It also appears in pictures of the set.' }),
-    check(settings, 'autoLookAtFace', { label: 'Turn to a face when selected', onChange: () => save(),
-      hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
-    advanced('preview', check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } })),
-  );
-
 
   // -------------------------------------------------------------- Shape --
   const [dDie, bDie] = section(`Die: ${dieName(activeEntry())}`);
@@ -1212,31 +1199,18 @@ function buildPanel() {
         hint: 'Numbers stay at least this far inside the border. Larger values make the numbers smaller.' }),
     ] : []),
   );
-  const [dDraw, bDraw] = section('Drawing', drawingHas(settings.drawing), 'A design you draw on the Graphics page, repeated on every numbered face (each face can turn or mirror its copy). It is cut with the same depth and style as the numbers.');
-  renderDrawingSection(bDraw);
-  const [dRel, bRel] = section('Picture Relief', Object.values(settings.faceOverrides || {}).some((o) => o.relief?.id), 'A photo or picture cut into chosen faces with varying depth (darker = deeper), like a lithophane. Set up on the Graphics page.');
-  {
-    const on = Object.entries(settings.faceOverrides || {}).filter(([, o]) => o.relief?.id && settings.pictures?.[o.relief.id]).map(([f]) => lastFaceNames[+f] ?? +f + 1);
-    const p = document.createElement('p');
-    p.className = 'muted small';
-    p.textContent = on.length ? `${dieName(activeEntry())} has pictures on face ${on.join(', ')}.` : 'Cut photos or pictures into chosen faces.';
-    const go = document.createElement('button');
-    go.type = 'button'; go.textContent = on.length ? 'Edit on the Graphics Page' : 'Open the Graphics Page';
-    go.onclick = () => openPictureOn(null);
-    bRel.append(p, go);
-    if (Object.keys(settings.pictures || {}).length) bRel.append(num(settings, 'reliefRes', { label: 'Picture detail', min: 0.08, max: 0.5, step: 0.01, unit: 'mm', onChange: () => rebuild(),
-      hint: 'Distance between height samples. Smaller shows finer detail but makes bigger files and slower builds.' }));
-  }
-  const [dBal, bBal] = section('Balance', false);
-  bBal.append(check(S, 'balance', {
-    label: 'Even out engraving volume', onChange: () => { onChange(); },
-    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the center of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth.',
+  // The option that evens out volume belongs with depth; the report is its own page.
+  bEng.append(check(S, 'balance', {
+    label: 'Even out engraving volume (balance)', onChange,
+    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the center of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth. The Balance page shows the result for every die.',
   }));
   const toBal = document.createElement('button');
   toBal.type = 'button'; toBal.className = 'link'; toBal.textContent = 'See the Balance Page';
-  toBal.title = 'Center of mass and number odds for every die in the set';
   toBal.onclick = () => setPage('balance');
-  bBal.append(toBal);
+  bEng.append(toBal);
+  // Drawings and pictures are made and adjusted on the Graphics page; here, just what's on this die.
+  const [dGfx, bGfx] = section('Graphics', true, 'Drawings and pictures are made and adjusted on the Graphics page.');
+  renderGraphicsSummary(bGfx);
 
   // ------------------------------------------------------------- Layout --
   const [dLay, bLay] = section('Placement & scaling');
@@ -1245,26 +1219,7 @@ function buildPanel() {
   bFace.innerHTML = '<div id="faceChips" class="chips"></div><button type="button" id="resetFaces" class="link">Reset All Face Edits</button>';
   $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
 
-  // ------------------------------------------------------------- Output --
-  const [dFiles, bFiles] = section('Files', true, 'Use the Export button at the bottom for 3MF, STL and STEP files of this die, the whole set, or the blank cores.');
-  bFiles.append(
-    Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Export files with the Export button at the bottom of this panel.' }),
-    advanced('files',
-      num(settings, 'curveTolerance', { label: 'Curve tolerance', min: 0.001, max: 0.05, step: 0.001, unit: 'mm', onChange,
-        hint: 'Max distance between true glyph curves and the mesh. Smaller = smoother, more triangles.' }),
-      num(settings, 'sphereDetail', { label: 'Edge detail', min: 2, max: 16, step: 1, unit: 'seg', onChange,
-        hint: 'Segments across each rounded edge.' })),
-  );
-  const [dPic, bPic] = section('Picture', false, 'Picture (PNG) in the Export menu saves what the preview shows (one die, or the whole set in Whole Set view) without margins or selection marks.');
-  settings.pictureWidth ??= '2400'; settings.pictureBg ??= 'transparent'; settings.pictureShape ??= 'view';
-  const picSave = () => save();
-  bPic.append(
-    select(settings, 'pictureWidth', [['1200', '1200 px wide'], ['2400', '2400 px wide'], ['4000', '4000 px wide']], { label: 'Picture size', onChange: picSave }),
-    select(settings, 'pictureBg', [['transparent', 'Transparent'], ['stage', 'Like the Preview'], ['white', 'White']], { label: 'Picture background', onChange: picSave }),
-    select(settings, 'pictureShape', [['view', 'Same as the Preview'], ['fit', 'Cropped to the Dice'], ['square', 'Square, Cropped to the Dice']], { label: 'Picture shape', onChange: picSave }),
-  );
-  const [dStore, bStore] = section('Browser Storage', false, 'Your work is kept in this browser between visits. Pictures and images take the most room.');
-  renderStorage(bStore);
+  // --------------------------------------------------------------- Cores --
   const [dCore, bCore] = section('Blank cores', !!settings.core.enabled);
   const coreChanged = () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); rebuild(); };
   bCore.append(check(settings.core, 'enabled', {
@@ -1280,13 +1235,14 @@ function buildPanel() {
       check(settings, 'showCore', { label: 'X-ray preview (see core inside)', onChange: () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); save(); } }),
       field('Core color (preview only)', coreColor),
     );
-    bCore.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Export cores from the Export button at the bottom (Blank Cores).' }));
+    bCore.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Export cores from the Export menu (Blank Cores).' }));
   }
 
 
   const groups = {
-    set: [dSet, dPre, dV], shape: [dDie, dEdge], numbers: [dTxt, dGly, dImg],
-    surface: [dEng, dBorder, dDraw, dRel, dBal], layout: [dLay, dFace], output: [dFiles, dPic, dCore, dStore],
+    dice: [dSet, dDie, dEdge, dPre, dCore],
+    numbers: [dTxt, dLay, dFace, dGly, dImg],
+    surface: [dEng, dBorder, dGfx],
   };
   for (const [tab, title] of TABS) {
     const pane = document.createElement('div');
@@ -1316,13 +1272,14 @@ function buildPanel() {
     dieScope,
     groups: [
       { body: bEdge, keys: EDGE_KEYS }, { body: bTxt, keys: FONT_KEYS }, { body: bEng, keys: ENGRAVE_KEYS },
-      { body: bBorder, keys: BORDER_KEYS }, { body: bBal, keys: BALANCE_KEYS },
+      { body: bBorder, keys: BORDER_KEYS },
       { body: bLay, keys: Object.keys(DEFAULT_LAYOUT), layout: true },
     ],
   };
   refreshOverrideUI();
   $('#projectName').value = settings.projectName || '';
   renderExportButtons();
+  if (!document.getElementById('prefsPop')?.hidden) renderPrefs(); // keep it in step after undo etc.
   renderFaceChips();
   renderFaceEditor();
   if (searchQuery) applySearch();
@@ -1765,7 +1722,9 @@ function renderExportButtons() {
 
 // ------------------------------------------------------------ export menu --
 function openExportMenu() {
+  closeMenus();
   renderExportButtons();
+  renderExportOptions();
   $('#exportMenu').hidden = false;
   $('#exportBtn').setAttribute('aria-expanded', 'true');
   $('#exportMenu button')?.focus();
@@ -1784,6 +1743,69 @@ document.addEventListener('keydown', (e) => {
   else if (document.querySelector('.hint-pop')) document.querySelectorAll('.hint-pop').forEach((x) => x.remove());
   else if (selectedFace != null && !e.target.closest('input, textarea, select')) selectFace(null);
 });
+
+/** Export › Options: file detail and picture settings. */
+function renderExportOptions() {
+  const el = $('#exportOptsBody');
+  el.innerHTML = '';
+  settings.pictureWidth ??= '2400'; settings.pictureBg ??= 'transparent'; settings.pictureShape ??= 'view';
+  const picSave = () => save();
+  el.append(
+    select(settings, 'pictureWidth', [['1200', '1200 px wide'], ['2400', '2400 px wide'], ['4000', '4000 px wide']], { label: 'Picture size', onChange: picSave }),
+    select(settings, 'pictureBg', [['transparent', 'Transparent'], ['stage', 'Like the Preview'], ['white', 'White']], { label: 'Picture background', onChange: picSave }),
+    select(settings, 'pictureShape', [['view', 'Same as the Preview'], ['fit', 'Cropped to the Dice'], ['square', 'Square, Cropped to the Dice']], { label: 'Picture shape', onChange: picSave }),
+    num(settings, 'curveTolerance', { label: 'Curve tolerance', min: 0.001, max: 0.05, step: 0.001, unit: 'mm', onChange: () => rebuild(),
+      hint: 'Max distance between true glyph curves and the mesh. Smaller = smoother, more triangles. Applies to the preview and every file.' }),
+    num(settings, 'sphereDetail', { label: 'Edge detail', min: 2, max: 16, step: 1, unit: 'seg', onChange: () => rebuild(),
+      hint: 'Segments across each rounded edge.' }),
+    Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Files are saved in millimeters.' }),
+  );
+}
+
+// -------------------------------------------------- project & preferences --
+// Small menus in the header. Clicking outside (or Escape) closes them.
+const menus = [];
+function closeMenus(except) {
+  for (const m of menus) if (m.pop !== except && !m.pop.hidden) { m.pop.hidden = true; m.btn.setAttribute('aria-expanded', 'false'); }
+}
+function menu(btn, pop, render) {
+  menus.push({ btn, pop });
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const open = pop.hidden;
+    closeMenus(); closeExportMenu();
+    if (!open) return;
+    render?.();
+    pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
+  };
+  pop.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeMenus(); });
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu-wrap, .cw-panel, .hint-pop')) closeMenus(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+
+const prefsPop = $('#prefsPop');
+/** Preferences: how the preview looks. Kept in this browser; not part of the design. */
+function renderPrefs() {
+  prefsPop.innerHTML = '<div class="em-head">Preferences</div>';
+  const color = colorWheel(settings.color, (c) => { settings.color = c; viewer.setColor(c); save(); }, { label: 'Die color' });
+  const ink = colorWheel(settings.ink || '#1f2a44', (c) => { settings.ink = c; viewer.setInk(c); save(); if (drawPage?.active) drawPage.refresh({ soft: true }); }, { label: 'Number color' });
+  prefsPop.append(
+    field('Die color', color),
+    field('Number color (preview only)', ink),
+    seg(settings, 'finish', [['painted', 'Painted'], ['plain', 'Unpainted']], { label: 'Finish', onChange: () => { viewer.setFinish(settings.finish); save(); },
+      hint: 'Painted: cuts filled with the number color and the surface wiped clean, the usual way to finish dice. Picture cuts are shaded by depth, as paint pools deepest in the darkest parts.\nUnpainted: plain resin, so you can judge how the cuts read from their shadows alone.' }),
+    check(settings, 'showOverlay', { label: 'Show margins & label bounds', onChange: () => { viewer.setOverlays(settings.showOverlay); save(); } }),
+    check(settings, 'showBanana', { label: 'Banana for scale (Whole Set view)', onChange: () => { viewer.setBanana(settings.showBanana); save(); },
+      hint: 'Lays an 18 cm banana under the dice in the Whole Set view, so you can see how big they really are. It also appears in pictures of the set.' }),
+    check(settings, 'autoLookAtFace', { label: 'Turn to a face when selected', onChange: () => save(),
+      hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
+    check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } }),
+    Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'These only change how the preview looks. Lengths: use the mm | in switch.' }),
+  );
+}
+menu($('#prefsBtn'), prefsPop, renderPrefs);
+menu($('#projectBtn'), $('#projectMenu'), () => renderStorage($('#storageBox')));
+$('#openProject').addEventListener('change', () => closeMenus());
 
 // ---------------------------------------------------------- settings search --
 $('#settingsSearch').addEventListener('input', (e) => {
@@ -2438,8 +2460,8 @@ function rollsFor(id, rows) {
   return counts;
 }
 
-/** Rolls view for one die: counts against a fair die's, and whether luck hides the lean. */
-function rollsCard(id, rows) {
+/** Simulated counts for one die, each count's departure from fair, and a plain-words verdict. */
+function rollsData(id, rows) {
   const counts = rollsFor(id, rows);
   const n = rollCount;
   const dev = rows.map((r, i) => counts[i] / (n * r.fair) - 1);
@@ -2453,12 +2475,18 @@ function rollsCard(id, rows) {
   const verdict = hi < 1e-5
     ? 'This die is as good as fair: any pattern below is luck.'
     : `${needed > n
-      ? `At ${fmtInt(n)} rolls, luck alone moves each count by about ±${oddsPct(luck)}, more than this die's biggest lean (${oddsPct(hi)} on ${escapeHtml(top.name)}), so this would look like a fair die.`
-      : `At ${fmtInt(n)} rolls the lean (${oddsPct(hi)} on ${escapeHtml(top.name)}) is bigger than luck (about ±${oddsPct(luck)}), so it would start to show.`}
-      You'd need roughly ${needed > 1e9 ? 'billions of' : fmtInt(Number(needed.toPrecision(2)))} rolls to notice it. Over ${fmtInt(n)} rolls, ${escapeHtml(top.name)} comes up about ${extra < 1 ? extra.toFixed(1) : fmtInt(extra)} more time${extra >= 1 && fmtInt(extra) === '1' ? '' : 's'} than on a fair die.`;
-  const list = rows.map((r, i) => ({ r, i, d: dev[i] }));
+      ? `At ${fmtInt(n)} rolls, luck alone moves each count by about ±${oddsPct(luck)}, more than this die's biggest lean (${oddsPct(hi)} on ${top.name}), so this would look like a fair die.`
+      : `At ${fmtInt(n)} rolls the lean (${oddsPct(hi)} on ${top.name}) is bigger than luck (about ±${oddsPct(luck)}), so it would start to show.`} You'd need roughly ${needed > 1e9 ? 'billions of' : fmtInt(Number(needed.toPrecision(2)))} rolls to notice it. Over ${fmtInt(n)} rolls, ${top.name} comes up about ${extra < 1 ? extra.toFixed(1) : fmtInt(extra)} more time${extra >= 1 && fmtInt(extra) === '1' ? '' : 's'} than on a fair die.`;
+  const list = rows.map((r, i) => ({ r, i, d: dev[i], count: counts[i], diff: counts[i] - n * r.fair }));
   if (balanceSort === 'odds') list.sort((a, b) => b.d - a.d);
-  return `<p class="rolls-verdict">${verdict}</p><ul class="odds-bars rolls${list.length > 24 ? ' many' : ''}">${list.map(({ r, i, d }) => `<li title="${escapeHtml(r.name)}: ${fmtInt(counts[i])} rolls (a fair die averages ${fmtInt(n * r.fair)})"><span class="on">${escapeHtml(r.name)}</span><span class="bar">${barFill(d, span)}</span><span class="rel">${fmtInt(counts[i])}</span><span class="muted">${counts[i] - n * r.fair >= 0 ? '+' : '−'}${fmtInt(Math.abs(counts[i] - n * r.fair))}</span></li>`).join('')}</ul>`;
+  return { list, span, verdict };
+}
+
+/** Rolls view for one die: counts against a fair die's, and whether luck hides the lean. */
+function rollsCard(id, rows) {
+  const { list, span, verdict } = rollsData(id, rows);
+  const n = rollCount;
+  return `<p class="rolls-verdict">${escapeHtml(verdict)}</p><ul class="odds-bars rolls${list.length > 24 ? ' many' : ''}">${list.map(({ r, d, count, diff }) => `<li title="${escapeHtml(r.name)}: ${fmtInt(count)} rolls (a fair die averages ${fmtInt(n * r.fair)})"><span class="on">${escapeHtml(r.name)}</span><span class="bar">${barFill(d, span)}</span><span class="rel">${fmtInt(count)}</span><span class="muted">${diff >= 0 ? '+' : '−'}${fmtInt(Math.abs(diff))}</span></li>`).join('')}</ul>`;
 }
 
 function balanceOf(d, res = results) {
@@ -2531,6 +2559,72 @@ function compareChoices() {
     .map(({ h, i }) => ({ h, text: `Step ${i}: ${h.label} (${fmt(h.time)})` }));
 }
 
+const htmlText = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent.trim(); };
+const BALANCE_NOTE = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its center of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear. Rolls are simulated from these odds.';
+
+/** Everything the PDF shows, from the same numbers as the page. */
+function balanceReportData() {
+  const prevDice = compare.snap ? (compare.dice || []) : [];
+  const all = settings.dice.map((d) => {
+    const old = prevDice.find((p) => p.id === d.id);
+    return { d, x: balanceOf(d), was: old ? balanceOf(old, compare.results) : null };
+  });
+  const span = Math.max(1e-4, ...all.flatMap((a) => [...(a.x?.rows || []), ...(a.was?.rows || [])].map((r) => Math.abs(r.rel))));
+  const rolls = balanceView === 'rolls';
+  const brief = (rows, which) => {
+    if (!rows) return '—';
+    const [hi, lo] = extremes(rows);
+    if (hi - lo < 1e-4) return 'all even';
+    const v = which === 'hi' ? hi : lo;
+    return `${namesAt(rows, v, false)} (${which === 'hi' ? '+' : '−'}${oddsPct(v)})`;
+  };
+  return {
+    title: 'Balance Report',
+    project: settings.projectName || 'Dice set',
+    date: new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
+    paper: inches() ? 'letter' : 'a4',
+    compareLabel: compare.snap ? `Compared with: ${compare.label}` : '',
+    rollsLabel: rolls ? `${fmtInt(rollCount)} simulated rolls per die` : '',
+    span,
+    note: BALANCE_NOTE,
+    summary: all.map(({ d, x }) => ({
+      name: dieName(d), word: x?.word, cls: x?.cls,
+      off: x ? `${smallLen(x.b.offset)} (${(100 * x.b.offset / x.size).toFixed(2)}%)` : 'not built',
+      most: brief(x?.rows, 'hi'), least: brief(x?.rows, 'lo'),
+    })),
+    dice: all.filter((a) => a.x).map(({ d, x, was }) => {
+      const lines = [...new DOMParser().parseFromString(balanceSummary(x, was), 'text/html').body.children].map((el) => el.textContent.trim());
+      const out = { name: dieName(d), word: x.word, cls: x.cls, lines, odds: htmlText(oddsLine(x.rows)), rows: [] };
+      if (!x.rows) return out;
+      if (rolls) {
+        const rd = rollsData(d.id, x.rows);
+        out.verdict = rd.verdict;
+        out.span = rd.span;
+        out.rows = rd.list.map(({ r, d: dev, count, diff }) => ({ name: r.name, dev, count, countText: fmtInt(count), diffText: `${diff >= 0 ? '+' : '−'}${fmtInt(Math.abs(diff))}` }));
+      } else {
+        const prev = was?.rows ? new Map(was.rows.map((r) => [r.name, r.rel])) : null;
+        const list = balanceSort === 'odds' ? [...x.rows].sort((a, b) => b.rel - a.rel) : x.rows;
+        out.rows = list.map((r) => ({ name: r.name, rel: r.rel, was: prev?.get(r.name), relText: signed(r.rel), pText: `${(100 * r.p).toFixed(3)}%` }));
+      }
+      return out;
+    }),
+  };
+}
+
+async function exportBalancePdf() {
+  const pending = settings.dice.filter((d) => !results.get(d.id)?.stats?.balance).length;
+  if (pending || compare.pending) { setStatus('warn', 'Wait for the builds to finish, then export the PDF.'); return; }
+  setStatus('busy', 'Making the PDF…');
+  try {
+    const { balancePdf } = await import('./balancepdf.js');
+    const blob = balancePdf(balanceReportData());
+    download(blob, `${slug(settings.projectName || 'dice')}-balance.pdf`);
+    setStatus('ok', 'Balance report saved as a PDF.');
+  } catch (err) {
+    setStatus('err', `Couldn't make the PDF: ${err.message || err}`);
+  }
+}
+
 function renderBalance() {
   if (page !== 'balance') return;
   const panel = document.getElementById('balancePanel');
@@ -2562,7 +2656,7 @@ function renderBalance() {
   }));
   const note = document.createElement('p');
   note.className = 'muted small';
-  note.textContent = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its center of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear. Rolls are simulated from these odds.';
+  note.textContent = BALANCE_NOTE;
   opts.append(note);
   panel.append(opts);
   for (const b of panel.querySelectorAll('.bal-jump')) b.onclick = () => stage.querySelector(`[data-card="${CSS.escape(b.dataset.die)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2580,6 +2674,7 @@ function renderBalance() {
       ${seg('view', balanceView, [['odds', 'Odds'], ['rolls', 'Simulated Rolls']])}
       ${balanceView === 'rolls' ? `<select class="roll-count" aria-label="Rolls per die">${[1000, 10000, 100000, 1000000].map((n) => `<option value="${n}"${n === rollCount ? ' selected' : ''}>${fmtInt(n)} rolls</option>`).join('')}</select><button type="button" class="roll-again">Roll Again</button>` : ''}
       ${seg('sort', balanceSort, [['odds', 'Most Likely First'], ['number', 'Face Order']])}
+      <button type="button" class="pdf-btn" title="Save this report (every die, as shown: odds or simulated rolls, with any comparison) as a PDF">Export PDF</button>
       <div class="balance-sub"><span class="muted small">${status}</span>
         <label class="compare-pick small">Compare with <select class="compare-with"${choices.length ? '' : ' disabled'}><option value="">${choices.length ? 'Nothing' : 'No earlier versions yet'}</option>${choices.map((c, k) => `<option value="${k}"${c.h.snap === compare.snap ? ' selected' : ''}>${escapeHtml(c.text)}</option>`).join('')}</select></label>${cmpStatus}</div>
     </div>
@@ -2595,6 +2690,7 @@ function renderBalance() {
   if (rc) rc.onchange = () => { rollCount = Number(rc.value); renderBalance(); };
   const again = stage.querySelector('.roll-again');
   if (again) again.onclick = () => { rollSeq++; renderBalance(); };
+  stage.querySelector('.pdf-btn').onclick = exportBalancePdf;
   const cw = stage.querySelector('.compare-with');
   cw.onchange = () => requestCompare(cw.value === '' ? null : choices[Number(cw.value)].h);
 }
@@ -2868,53 +2964,25 @@ $('#resetAll').onclick = () => {
 
 // ------------------------------------------------------------ draw page --
 /** Surface tab: the drawing applied to this die (made on the Graphics page). */
-function renderDrawingSection(body) {
+/** Surface › Graphics: what this die has from the Graphics page, and a way there. */
+function renderGraphicsSummary(body) {
   const d = settings.drawing;
-  const has = drawingHas(d);
+  const lines = [];
+  if (drawingHas(d)) lines.push(`Drawing on ${Object.values(d.faces || {}).some((f) => f.off) ? 'its numbered faces (some left blank)' : 'every numbered face'}`);
+  const pics = Object.entries(settings.faceOverrides || {}).filter(([, o]) => o.relief?.id && settings.pictures?.[o.relief.id]).map(([f]) => lastFaceNames[+f] ?? +f + 1);
+  if (pics.length) lines.push(`Picture${pics.length > 1 ? 's' : ''} on face ${pics.join(', ')}`);
+  const proj = projectionOf(settings);
+  if (proj && settings.pictures?.[proj.id]) lines.push(`Projected picture across ${proj.faces.length} face${proj.faces.length > 1 ? 's' : ''}`);
   const p = document.createElement('p');
-  p.className = 'muted small';
-  p.textContent = has
-    ? `${dieName(activeEntry())} has a drawing on ${Object.values(d.faces || {}).some((f) => f.off) ? 'its numbered faces (some left blank)' : 'every numbered face'}.`
-    : 'Draw a design once and it goes on every numbered face.';
-  const row = document.createElement('div');
-  row.className = 'row-btns';
-  const open = document.createElement('button');
-  open.type = 'button'; open.className = has ? '' : 'primary';
-  open.textContent = has ? 'Edit on the Graphics Page' : 'Open the Graphics Page';
-  open.onclick = () => setPage('draw');
-  row.append(open);
-  body.append(p, row);
-  if (!has) return;
-  const opts = { clear: d.clear ?? 0.4, margin: d.margin ?? 0.6 };
-  const dep = { same: d.depth == null, depth: d.depth ?? settings.depth };
-  const changed = () => {
-    Object.assign(settings.drawing, opts);
-    if (settings.drawing.draft) Object.assign(settings.drawing.draft, opts); // keep the draft in step
-    for (const o of [settings.drawing, settings.drawing.draft].filter(Boolean)) { if (dep.same) delete o.depth; else o.depth = dep.depth; }
-    settings.drawing.src = drawKeyOf(settings.drawing.draft);
-    rebuild();
-  };
-  const remove = document.createElement('button');
-  remove.type = 'button'; remove.className = 'link danger'; remove.textContent = 'Remove Drawing from Die';
-  remove.title = 'Your drawing stays on the Graphics page; Apply to Die puts it back';
-  remove.onclick = () => applyDrawing(null);
-  const emb = settings.style === 'emboss';
-  body.append(
-    check(dep, 'same', { label: `Same ${emb ? 'height' : 'depth'} as the numbers`, onChange: () => { if (!dep.same) dep.depth = settings.depth; changed(); buildPanel(); } }),
-    ...(dep.same ? [] : [num(dep, 'depth', { label: emb ? 'Drawing height' : 'Drawing depth', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange: changed,
-      hint: emb ? 'How far the drawing stands out from the face.' : 'How deep the drawing is cut. Deeper cuts keep the drawing (and the numbers) a little further from sharp edges.' })]),
-    num(opts, 'clear', { label: 'Space around numbers', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: changed,
-      hint: 'The drawing stops this far from the numbers so they stay readable. 0 lets it run into them.' }),
-    num(opts, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: changed,
-      hint: 'The drawing is trimmed this far inside each face. Inside a face border, or near steep sharp edges, it is trimmed further in so edges stay strong.' }),
-  );
-  const r = results.get(settings.activeDie) || lastResult;
-  const floor = Math.max(0, ...(r?.drawFloor || []));
-  if (floor > opts.margin + 0.005) {
-    body.append(Object.assign(document.createElement('p'), { className: 'muted small',
-      textContent: `Closest allowed on this die: ${len(Math.ceil(floor * 100) / 100)} (${settings.border && settings.border !== 'none' ? 'face border' : 'sharp edges need solid material between engraved faces'}).` }));
-  }
-  body.append(remove);
+  p.className = lines.length ? 'small' : 'muted small';
+  p.innerHTML = lines.length
+    ? `<strong>${escapeHtml(dieName(activeEntry()))}:</strong> ${lines.map(escapeHtml).join(' · ')}`
+    : 'Draw a design for every numbered face, or cut photos into chosen faces.';
+  const go = document.createElement('button');
+  go.type = 'button'; go.className = lines.length ? '' : 'primary';
+  go.textContent = lines.length ? 'Edit on the Graphics Page' : 'Open the Graphics Page';
+  go.onclick = () => setPage('draw');
+  body.append(p, go);
 }
 const drawKeyOf = (d) => (d ? JSON.stringify({ s: d.strokes, f: d.faces, c: d.clear, m: d.margin, ...(d.depth != null ? { d: d.depth } : {}) }) : undefined);
 
