@@ -8,7 +8,7 @@
 import Module from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { parse } from 'opentype.js/dist/opentype.mjs';
-import { buildDieMesh, planLabels } from './core/build.js';
+import { labelOutlines, buildDieMesh, planLabels } from './core/build.js';
 import { v3 } from './core/dice.js';
 
 let wasmPromise = null;
@@ -67,6 +67,8 @@ function build(wasm, settings, font) {
       offset: it.pos && it.autoPos ? [it.pos[0] - it.autoPos[0], it.pos[1] - it.autoPos[1]] : [0, 0],
       hull: it.pos ? it.label.hull.map(([x, y]) => [it.pos[0] + x * it.scale, it.pos[1] + y * it.scale]) : [],
     })),
+    // Number outlines in face coordinates (0.01 mm), for guides on the Draw page.
+    glyphs: plan.items.map((it) => ({ face: it.fi, rings: labelOutlines(it, font, settings).flat().map((r) => r.map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100])) })),
     texts: plan.texts, values: plan.values, contents: plan.contents, faceNames: plan.faceNames,
     roundingMax: plan.die.roundingMax, rounding: plan.die.rounding,
     overlays: overlays(plan),

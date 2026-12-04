@@ -156,6 +156,8 @@ export function traceField(field, w, h, opts = {}) {
     .map((r) => simplifyRing(r, simplify))
     .filter((r) => r.length >= 3);
   if (!rings.length) return { contours: [], aspect: 1, pointCount: 0 };
+  // raw: pixel coordinates as traced (y down), for callers that keep their own frame.
+  if (opts.raw) return { contours: rings, aspect: 1, pointCount: rings.reduce((n, r) => n + r.length, 0) };
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const r of rings) for (const [x, y] of r) {
     minX = Math.min(minX, x); maxX = Math.max(maxX, x);

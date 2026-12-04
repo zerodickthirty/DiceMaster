@@ -1,3 +1,4 @@
+import { createDrawPage } from './draw.js';
 import { colorWheel } from './colorwheel.js';
 import './style.css';
 import { parse } from 'opentype.js/dist/opentype.mjs';
@@ -32,7 +33,7 @@ const BUILTIN_FONTS = [
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
@@ -40,7 +41,7 @@ const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {} });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, drawing: null, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {} });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
@@ -151,6 +152,7 @@ const fontBuffers = new Map(); // key -> ArrayBuffer
 const customFonts = [];        // {key, name, source: 'upload'|'local'|'project'}
 let selectedFace = null;
 const results = new Map();     // dieId -> latest worker result
+let drawPage = null;           // the Draw page (created once the DOM helpers exist)
 let lastResult = null;         // active die's result
 let lastTexts = [];
 let lastContents = [];
@@ -181,6 +183,8 @@ function dieSettings(entry) {
   const ov = own.overrides || {};
   const { layout: ovLayout, fontKey: _f, ...ovRest } = ov;
   delete own.overrides;
+  // The Draw page's draft stays out of builds: only what was applied is engraved.
+  if (own.drawing) { const { draft: _d, ...applied } = own.drawing; own.drawing = applied.contours?.length ? applied : null; }
   return { ...shared, ...ovRest, ...own, layout: { ...shared.layout, ...(ovLayout || {}) }, faceOverrides: own.faceOverrides || {} };
 }
 
@@ -270,6 +274,7 @@ worker.onmessage = (e) => {
     const rh = $('#roundingHint');
     if (rh) rh.textContent = `Up to ${(r.roundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
     renderFaceChips();
+    if (drawPage?.active) drawPage.refresh();
   }
   renderBalance();
   showStatus();
@@ -1008,6 +1013,8 @@ function buildPanel() {
         hint: 'Numbers stay at least this far inside the border. Larger values make the numbers smaller.' }),
     ] : []),
   );
+  const [dDraw, bDraw] = section('Drawing', !!settings.drawing?.contours?.length, 'A design you draw on the Draw page, repeated on every numbered face (each face can turn or mirror its copy). It is cut with the same depth and style as the numbers.');
+  renderDrawingSection(bDraw);
   const [dBal, bBal] = section('Balance', false);
   bBal.append(check(S, 'balance', {
     label: 'Even out engraving volume', onChange: () => { onChange(); },
@@ -1063,7 +1070,7 @@ function buildPanel() {
 
   const groups = {
     set: [dSet, dPre, dV], shape: [dDie, dEdge], numbers: [dTxt, dGly, dImg],
-    surface: [dEng, dBorder, dBal], layout: [dLay, dFace], output: [dFiles, dPic, dCore],
+    surface: [dEng, dBorder, dDraw, dBal], layout: [dLay, dFace], output: [dFiles, dPic, dCore],
   };
   for (const [tab, title] of TABS) {
     const pane = document.createElement('div');
@@ -1103,6 +1110,7 @@ function buildPanel() {
   renderFaceChips();
   renderFaceEditor();
   if (searchQuery) applySearch();
+  if (drawPage?.active) drawPage.refresh();
 }
 
 // ------------------------------------------------------------- search ----
@@ -2119,6 +2127,91 @@ $('#resetAll').onclick = () => {
   selectFace(null);
   buildPanel(); rebuild();
 };
+
+// ------------------------------------------------------------ draw page --
+/** Surface tab: the drawing applied to this die (made on the Draw page). */
+function renderDrawingSection(body) {
+  const d = settings.drawing;
+  const has = !!d?.contours?.length;
+  const p = document.createElement('p');
+  p.className = 'muted small';
+  p.textContent = has
+    ? `${dieName(activeEntry())} has a drawing on ${Object.values(d.faces || {}).some((f) => f.off) ? 'its numbered faces (some left blank)' : 'every numbered face'}.`
+    : 'Draw a design once and it goes on every numbered face.';
+  const row = document.createElement('div');
+  row.className = 'row-btns';
+  const open = document.createElement('button');
+  open.type = 'button'; open.className = has ? '' : 'primary';
+  open.textContent = has ? 'Edit on the Draw Page' : 'Open the Draw Page';
+  open.onclick = () => setPage('draw');
+  row.append(open);
+  body.append(p, row);
+  if (!has) return;
+  const opts = { clear: d.clear ?? 0.4, margin: d.margin ?? 0.6 };
+  const changed = () => {
+    Object.assign(settings.drawing, opts);
+    if (settings.drawing.draft) Object.assign(settings.drawing.draft, opts); // keep the draft in step
+    settings.drawing.src = drawKeyOf(settings.drawing.draft);
+    rebuild();
+  };
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'link danger'; remove.textContent = 'Remove Drawing from Die';
+  remove.title = 'Your drawing stays on the Draw page; Apply to Die puts it back';
+  remove.onclick = () => applyDrawing(null);
+  body.append(
+    num(opts, 'clear', { label: 'Space around numbers', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: changed,
+      hint: 'The drawing stops this far from the numbers so they stay readable. 0 lets it run into them.' }),
+    num(opts, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: changed,
+      hint: 'The drawing is trimmed this far inside each face. Inside a face border, or near steep sharp edges, it is trimmed further in so edges stay strong.' }),
+    remove,
+  );
+}
+const drawKeyOf = (d) => (d ? JSON.stringify({ s: d.strokes, f: d.faces, c: d.clear, m: d.margin }) : undefined);
+
+/** Put the Draw page's traced drawing on the active die (null: take it off). */
+function applyDrawing(applied) {
+  const draft = settings.drawing?.draft;
+  settings.drawing = applied ? { ...applied, draft } : (draft ? { draft } : null);
+  syncActive();
+  buildPanel();
+  rebuild();
+  if (applied) {
+    setPage('design');
+    setStatus('busy', `Engraving the drawing on ${dieName(activeEntry())}…`);
+  } else {
+    setStatus('ok', `Drawing removed from ${dieName(activeEntry())} (it's still on the Draw page)`);
+  }
+}
+
+function setPage(page) {
+  const draw = page === 'draw';
+  document.body.classList.toggle('page-draw', draw);
+  for (const b of document.querySelectorAll('.page-switch button')) {
+    const on = b.dataset.page === page;
+    b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
+  }
+  closeExportMenu();
+  if (draw) { selectFace(null); drawPage.show(); } else drawPage.hide();
+  window.scrollTo(0, 0);
+}
+
+drawPage = createDrawPage({
+  panel: $('#drawPanel'),
+  stage: $('#drawStage'),
+  ui: { section, num, check, seg, field },
+  state: () => ({
+    type: settings.type, name: dieName(activeEntry()), result: results.get(settings.activeDie) || lastResult,
+    drawing: settings.drawing, dice: settings.dice.map((d) => ({ id: d.id, name: dieName(d) })), activeId: settings.activeDie,
+    color: settings.color || '#e8e4dc', ink: settings.ink || '#1f2a44',
+  }),
+  setDrawing: (v) => { settings.drawing = v; },
+  commit: () => { syncActive(); save(); },
+  activateDie: (id) => activateDie(id),
+  apply: applyDrawing,
+  back: () => setPage('design'),
+  status: setStatus,
+});
+for (const b of document.querySelectorAll('.page-switch button')) b.onclick = () => setPage(b.dataset.page);
 
 // -------------------------------------------------------------- project bar --
 $('#projectName').oninput = (e) => { settings.projectName = e.target.value; save(); };

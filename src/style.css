@@ -255,3 +255,38 @@ details.adv > summary { padding: 2px 0; font-weight: 400; font-size: 12px; color
 .cw-swatches button:hover { transform: scale(1.12); }
 .cw-system { font-size: 12px; color: var(--accent); cursor: pointer; position: relative; }
 .cw-system input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+
+/* ---- Design | Draw pages ---- */
+.page-switch { display: flex; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.page-switch button { flex: 1; border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600; padding: 7px 6px; cursor: pointer; }
+.page-switch button + button { border-left: 1px solid var(--line); }
+.page-switch button.on { background: var(--accent); color: #fff; }
+.draw-panel { display: none; }
+.draw-stage { display: none; }
+body.page-draw .panel-top, body.page-draw #controls, body.page-draw #warnings, body.page-draw .side > .actions { display: none; }
+body.page-draw .draw-panel { display: flex; flex-direction: column; flex: 1; }
+body.page-draw #view, body.page-draw .legend, body.page-draw #facePop { display: none !important; }
+body.page-draw .draw-stage { display: flex; flex-direction: column; position: absolute; inset: 0; }
+body.page-draw .status { bottom: 112px; }
+.draw-intro { padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
+.draw-intro p { margin: 0; line-height: 1.45; }
+.draw-face-head { margin: 0; }
+.draw-actions { flex-direction: column; align-items: stretch; gap: 6px; }
+.draw-actions .draw-status { margin: 0; }
+.draw-actions button.link { align-self: flex-start; }
+.draw-main { flex: 1; min-height: 0; position: relative; padding: 14px; }
+.draw-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+.draw-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.draw-empty:empty { display: none; }
+.draw-strip { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line); flex: none; }
+.draw-thumb { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 4px 3px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.draw-thumb canvas { width: 66px; height: 66px; display: block; }
+.draw-thumb.on { border-color: var(--accent); background: var(--accent-soft); }
+.draw-thumb em { font-style: normal; font-weight: 500; color: var(--accent); }
+@media (max-width: 760px) {
+  body.page-draw .stage { height: 56vh; height: 56svh; }
+  .draw-main { padding: 8px; }
+  .draw-thumb canvas { width: 54px; height: 54px; }
+  body.page-draw .status { bottom: 96px; }
+}

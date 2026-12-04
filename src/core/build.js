@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS = {
   borderInset: 0.4,      // mm from the face's flat edge to the border
   d10Height: 1.809,
   d8Height: 1,           // D8 pole height (1 = regular octahedron)
+  drawing: null,         // { strokes, contours (in face radii), faces: {fi: {rot, mirror, off}}, clear, margin }
   style: 'engrave',      // 'engrave' | 'emboss'
   depth: 0.6,            // mm
   draftAngle: 0,         // degrees; tapers engraving/emboss walls
@@ -241,6 +242,29 @@ function solidFrom(Manifold, spec, detail) {
 function layoutFor(settings, faceIdx) {
   return { ...DEFAULT_LAYOUT, ...settings.layout, ...(settings.faceOverrides[faceIdx] || {}) };
 }
+
+/**
+ * Where a drawing sits on a face, in the face's 2D frame (v = up, the way
+ * its number reads): centred on the flat area, in units of R (centre to the
+ * nearest flat edge), so one drawing fits every face of a die, big or small.
+ * ext: how far the corners reach, in R.
+ */
+export function faceDrawFrame(face) {
+  const flat = face.flat;
+  const c = polygonCentroid(flat);
+  let R = Infinity, far = 0;
+  for (let i = 0; i < flat.length; i++) {
+    const a = flat[i], b = flat[(i + 1) % flat.length];
+    const ex = b[0] - a[0], ey = b[1] - a[1], len = Math.hypot(ex, ey) || 1;
+    R = Math.min(R, ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / len);
+    far = Math.max(far, Math.hypot(a[0] - c[0], a[1] - c[1]));
+  }
+  R = Math.abs(R);
+  return { c, R, ext: far / R };
+}
+
+/** Faces a drawing goes on: the numbered ones. */
+export const drawFaces = (die) => die.faces.map((f, i) => i).filter((i) => !die.def.labelFaces || die.def.labelFaces(die.faces[i]));
 
 /**
  * Smallest margin each face needs so engravings can't meet another face's
@@ -472,7 +496,7 @@ export function planLabels(settings, font) {
   const contents = resolved.map((r, i) => (multi && !faceOv(i).graphic
     ? { text: plan_texts_for(i) }
     : r.graphic ? { graphic: r.graphic.name } : { text: r.text }));
-  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase, borderInsets };
+  return { die, items, warnings, texts: allTexts, values: texts, contents, faceNames, uniformBase: ownUniformBase, borderInsets, minMargin, borderReachAt: die.faces.map((_, fi) => reachAt(fi)) };
 
   function plan_texts_for(i) { return items.filter((it) => it.fi === i).map((it) => it.inst.text).join(' '); }
 }
@@ -585,6 +609,38 @@ export function buildDieMesh(wasm, settings, font) {
     // stays put. V-grooves set their own depth, so they aren't adjusted.
     const faceDepth = new Map();
     plan.balance = null;
+    // Drawing: one design on every numbered face, each face's copy turned
+    // and/or mirrored as set, clipped to the flat area (inside any border)
+    // and, if asked, kept clear of the numbers.
+    const dr = settings.drawing;
+    if (dr?.contours?.length) {
+      const base = keep(new CrossSection(dr.contours, 'EvenOdd'));
+      const labelCs = new Map();
+      for (const m of marks) {
+        if (!m.group) continue; // borders
+        labelCs.set(m.fi, labelCs.has(m.fi) ? keep(labelCs.get(m.fi).add(m.cs)) : m.cs);
+      }
+      const clear = Math.max(0, dr.clear ?? 0.4);
+      for (const fi of drawFaces(plan.die)) {
+        const face = plan.die.faces[fi];
+        const ft = dr.faces?.[fi] || {};
+        if (ft.off || !face.flat || face.flat.length < 3) continue;
+        const { c, R } = faceDrawFrame(face);
+        let cs = keep(base.scale([R, R]));
+        if (ft.mirror) cs = keep(cs.mirror([1, 0]));
+        if (ft.rot) cs = keep(cs.rotate(ft.rot));
+        cs = keep(cs.translate(c));
+        const reach = plan.borderReachAt?.[fi] || 0;
+        const m = Math.max(plan.minMargin?.[fi] || 0, Math.max(0, dr.margin ?? 0.6), reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0);
+        const area = keep(keep(new CrossSection([face.flat], 'NonZero')).offset(-m, 'Miter', 4));
+        cs = keep(cs.intersect(area));
+        if (clear > 0 && labelCs.has(fi)) cs = keep(cs.subtract(keep(labelCs.get(fi).offset(clear, 'Round', 2, 24))));
+        cs = keep(cs.simplify(settings.curveTolerance * 0.25));
+        if (cs.isEmpty() || cs.area() < 1e-3) continue;
+        marks.push({ cs, fi, face, group: null, what: `drawing (face ${plan.faceNames[fi]}` });
+      }
+    }
+
     if (settings.balance && settings.engraveStyle !== 'vgroove') {
       const area = new Map();
       for (const m of marks) if (m.group) area.set(m.group, (area.get(m.group) || 0) + m.cs.area());

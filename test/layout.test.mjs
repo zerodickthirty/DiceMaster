@@ -200,6 +200,28 @@ test('steep sharp edges: engravings and borders on neighbouring faces never meet
   assert.equal(m('d20'), DEFAULT_SETTINGS.layout.margin);
 });
 
+test('drawing: engraved on every numbered face, per-face turn/mirror/off, kept inside the face and clear of numbers', () => {
+  const ring = (cx, cy, r, n, rev) => Array.from({ length: n }, (_, i) => { const a = (rev ? -1 : 1) * i / n * Math.PI * 2; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
+  // A ring off-centre (so turning it moves it) and a bar wider than any face (so clipping shows).
+  const contours = [ring(0.5, 0.5, 0.3, 32), ring(0.5, 0.5, 0.18, 24, true), [[-3, -0.8], [3, -0.8], [3, -0.6], [-3, -0.6]]];
+  const vol = (drawing, type = 'd6') => {
+    const r = buildDieMesh(wasm, settingsFor(type, {}, { drawing }), font);
+    assert.equal(r.stats.genus, 0, `${type} genus ${r.stats.genus}`);
+    return r.stats.volume;
+  };
+  const plain = vol(null), all = vol({ contours }), oneOff = vol({ contours, faces: { 2: { off: true } } });
+  const perFace = (plain - all) / 6;
+  assert.ok(perFace > 1, `drawing removes material (${perFace})`);
+  assert.ok(Math.abs((plain - oneOff) - 5 * perFace) < perFace * 0.3, 'turning one face off removes about one face less'); // shares differ a little: trimmed around different numbers
+  // Turning or mirroring a face's copy changes that face (the drawing meets
+  // the number differently) but keeps it on the face.
+  const turned = vol({ contours, faces: { 0: { rot: 90 }, 1: { mirror: true } } });
+  assert.ok(Math.abs(turned - all) > 0.01 && Math.abs(turned - all) < perFace, `turned ${turned} vs ${all}`);
+  // Clearing around numbers cuts less than letting the drawing run through them.
+  assert.ok(vol({ contours, clear: 0 }) < all);
+  for (const type of ['d4', 'd20', 'd7']) vol({ contours, faces: { 1: { rot: 45, mirror: true } } }, type);
+});
+
 test('draft keeps the surface outline (sharp corners) and narrows the floor', () => {
   const sq = new wasm.CrossSection([[[0, 0], [4, 0], [4, 4], [0, 4]]]);
   const ang = 20 * Math.PI / 180;

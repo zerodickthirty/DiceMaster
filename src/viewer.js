@@ -80,6 +80,7 @@ export class Viewer {
 
   resize() {
     const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (!w || !h) return; // hidden (e.g. on the Draw page): keep the last good size
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / Math.max(h, 1);
     this.camera.updateProjectionMatrix();

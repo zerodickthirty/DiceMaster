@@ -27,6 +27,16 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 - **Export ▾** holds every download: this die, the whole set, blank cores and a picture.
 - Clicking a face opens its editor beside the 3D view (a sheet along the bottom on phones). **Done** or Esc closes it.
 
+### Draw on the faces
+The **Draw** page (switch at the top of the panel) shows one face of the die, flat. Draw on it with a pen, straight lines or an eraser, and the drawing appears on every numbered face. The strip below shows each face's copy:
+
+![The Draw page: one face of a D20 with a drawing, and a strip of every face below](docs/images/draw-page.png)
+
+- **Turn** a face's copy by one side of the face (or any angle), **mirror** it, or **leave the face blank**. **Use This on Every Face** copies one face's turn and mirror to all.
+- **Mirror left/right as I draw** makes symmetric designs.
+- The drawing stops a set distance from the numbers (0.4 mm unless you change it) and from the edges. Inside a face border, or near steep sharp edges, it is trimmed further in.
+- Nothing changes on the die until you press **Apply to Die**. The die is then engraved (or embossed) with the drawing, using the same depth and style as the numbers. The drawing stays editable on the Draw page, and the Surface tab's **Drawing** section can adjust the spacing or remove it. Each die in a set has its own drawing.
+
 ### Every common die
 D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 

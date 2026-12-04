@@ -28,7 +28,12 @@
           <button type="button" id="shareProject" title="Copy a link that opens this dice set (fonts you uploaded or installed aren't included)">Share</button>
           <button type="button" id="newProject" class="link">New</button>
         </div>
+        <nav class="page-switch" role="tablist" aria-label="Page">
+          <button type="button" role="tab" data-page="design" class="on" aria-selected="true">Design</button>
+          <button type="button" role="tab" data-page="draw" aria-selected="false">Draw</button>
+        </nav>
       </header>
+      <div id="drawPanel" class="draw-panel"></div>
       <div class="panel-top">
         <input id="settingsSearch" type="search" placeholder="Search settings…" aria-label="Search settings" autocomplete="off" />
         <nav id="tabs" class="tabs" role="tablist" aria-label="Settings"></nav>
@@ -64,6 +69,7 @@
     </aside>
     <main class="stage">
       <div id="view"></div>
+      <div id="drawStage" class="draw-stage"></div>
       <div id="status" class="status busy">Loading…</div>
       <div id="facePop" class="face-pop" role="dialog" aria-label="Face editor" hidden><div id="faceEditor"></div></div>
       <div class="legend"><span class="sw blue"></span>Allowed Area (Face Minus Margin) <span class="sw red"></span>Label Bounds</div>
