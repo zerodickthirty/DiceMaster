@@ -379,3 +379,9 @@ body.page-balance .balance-stage { display: flex; flex-direction: column; positi
 .balance-head select { width: auto; flex: none; }
 .balance-head .roll-again { flex: none; width: auto; }
 .compare-pick { white-space: nowrap; }
+
+/* ---- mm / in ---- */
+.title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.units-toggle { flex: none; font-size: 12px; border-radius: 6px; }
+.units-toggle button { padding: 3px 9px; font-weight: 600; color: var(--muted); }
+.units-toggle button.on { background: var(--accent); color: #fff; }

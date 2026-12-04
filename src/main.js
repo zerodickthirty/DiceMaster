@@ -37,7 +37,7 @@ const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all pro
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
-const UI_KEYS = ['fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -47,7 +47,7 @@ const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d1
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
   Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', finish: 'painted', showOverlay: true, showWire: false,
-    viewMode: 'single', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set', presets: mergePresets([]) });
+    viewMode: 'single', units: 'mm', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set', presets: mergePresets([]) });
   s.dice = STANDARD_SET.map(makeDie);
   s.activeDie = s.dice[s.dice.length - 1].id; // d20
   Object.assign(s, pick(s.dice[s.dice.length - 1], DIE_KEYS));
@@ -186,7 +186,7 @@ function toggleHistory(force) {
 // Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
 // becomes one step, recorded once things settle. View-only settings and which
 // die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
+const VIEW_KEYS = ['units', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
 const history = {
   stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
   key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
@@ -380,9 +380,9 @@ worker.onmessage = (e) => {
     lastFaceNames = r.faceNames || [];
     lastRoundingMax = r.roundingMax;
     if (fitNext && settings.viewMode !== 'set') { viewer.fit(); fitNext = false; }
-    $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('');
+    $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(unitText(w))}</li>`).join('');
     const rh = $('#roundingHint');
-    if (rh) rh.textContent = `Up to ${(r.roundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
+    if (rh) rh.textContent = `Up to ${len(r.roundingMax * 0.9)} for this die (flats shrink as the radius grows).`;
     renderFaceChips();
     if (drawPage?.active) drawPage.refresh({ soft: true });
   }
@@ -398,7 +398,7 @@ function showStatus() {
   const good = (x) => x.stats.status === 'NoError' && x.stats.genus === 0 && (!x.core || x.core.status === 'NoError');
   const sizes = r.labels.map((l) => l.scale).filter((x) => x > 0);
   const hmin = Math.min(...sizes), hmax = Math.max(...sizes);
-  const hTxt = sizes.length ? (Math.abs(hmax - hmin) < 0.005 ? `${hmin.toFixed(2)} mm` : `${hmin.toFixed(2)}–${hmax.toFixed(2)} mm`) : '—';
+  const hTxt = sizes.length ? (Math.abs(hmax - hmin) < 0.005 ? len(hmin) : lenRange(hmin, hmax)) : '—';
   let txt = `${dieName(activeEntry())}: ${good(r) ? (r.core ? 'watertight manifold, core ready' : 'watertight manifold') : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
     `${r.stats.triangles.toLocaleString()} tris · char height ${hTxt}${r.stats.cached ? '' : ` · ${r.stats.ms.toFixed(0)} ms`}`;
   let ok = good(r);
@@ -408,7 +408,7 @@ function showStatus() {
     ok = ok && bad === 0;
     txt += ` · set: ${built.length}/${settings.dice.length} built${bad ? `, ${bad} with problems` : ', all watertight'}`;
   }
-  if (r.setScale > 0 && settings.matchSet) txt += ` · set height ${r.setScale.toFixed(2)} mm`;
+  if (r.setScale > 0 && settings.matchSet) txt += ` · set height ${len(r.setScale)}`;
   setStatus(ok ? 'ok' : 'err', txt);
 }
 
@@ -756,7 +756,49 @@ document.addEventListener('keydown', (e) => {
 // Control labels by setting key, so undo history can name what changed.
 const fieldLabels = new Map();
 function noteLabel(key, label) { if (label && !fieldLabels.has(key)) fieldLabels.set(key, String(label).replace(/\s*\(.*\)$/, '')); }
+// ---------------------------------------------------------------- units ----
+// Everything is stored and exported in millimeters; inches are display only.
+const INCH = 25.4;
+const inches = () => settings.units === 'in';
+const decimalsOf = (x) => { const t = String(x); return t.includes('e-') ? Number(t.split('e-')[1]) : (t.split('.')[1] || '').length; };
+/** 1, 2 or 5 times a power of ten, nearest x. */
+const niceStep = (x) => { const p = 10 ** Math.floor(Math.log10(x)); const m = x / p; return Number(((m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p).toPrecision(1)); };
+/** A length in the chosen units ("0.80 mm" / "0.031 in"); dp = decimals in mm. */
+function len(mm, dp = 2) { return inches() ? `${(mm / INCH).toFixed(dp + 1)} in` : `${mm.toFixed(dp)} mm`; }
+/** A range of lengths ("4.43–7.75 mm"). */
+function lenRange(a, b, dp = 2) { return inches() ? `${(a / INCH).toFixed(dp + 1)}–${(b / INCH).toFixed(dp + 1)} in` : `${a.toFixed(dp)}–${b.toFixed(dp)} mm`; }
+/** A tiny length (center-of-mass offsets): µm, or inches to 0.0001. */
+function smallLen(mm) {
+  if (inches()) { const v = mm / INCH; return v < 0.00005 ? 'under 0.0001 in' : `${v.toFixed(4)} in`; }
+  const um = mm * 1000; return um < 1 ? 'under 1 µm' : `${um.toFixed(0)} µm`;
+}
+/** Rewrite "0.5 mm" / "2–3 mm" inside text (hints, warnings) when showing inches. */
+function unitText(text) {
+  if (!inches() || !text) return text;
+  const conv = (n) => (Number(n) / INCH).toFixed(Math.max(2, decimalsOf(n) + 1));
+  return String(text).replace(/(\d+(?:\.\d+)?)(\s*(?:–|-|to)\s*)(\d+(?:\.\d+)?)\s?mm\b/g, (_, a, mid, b) => `${conv(a)}${mid}${conv(b)} in`)
+    .replace(/(\d+(?:\.\d+)?)\s?mm\b/g, (_, a) => `${conv(a)} in`);
+}
+function setUnits(u) {
+  settings.units = u;
+  save();
+  renderUnitsToggle();
+  buildPanel();
+  showStatus();
+  const r = results.get(settings.activeDie);
+  if (r) $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(unitText(w))}</li>`).join('');
+  renderBalance();
+  if (drawPage?.active) drawPage.refresh();
+}
+function renderUnitsToggle() {
+  for (const b of document.querySelectorAll('#unitsToggle button')) {
+    const on = b.dataset.units === (settings.units || 'mm');
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function field(label, input, hint) {
+  hint = unitText(hint);
   const wrap = document.createElement('label');
   wrap.className = 'field';
   wrap.innerHTML = `<span class="lbl">${titleCase(label)}${hint ? ` <i class="hint" role="button" tabindex="0" aria-label="Help" title="${escapeHtml(hint)}" data-hint="${escapeHtml(hint)}">?</i>` : ''}</span>`;
@@ -781,18 +823,23 @@ function scoped(shared, ov, keys = null) {
 
 function num(obj, key, { min, max, step, unit = '', onChange, id, hint, label }) {
   noteLabel(key, label);
+  // Lengths in inches: the controls show inches, the setting stays in mm.
+  const conv = unit === 'mm' && inches();
+  const f = conv ? 1 / INCH : 1;
+  const dstep = conv ? niceStep(step * f) : step;
+  const show = (v) => (conv ? Number((v * f).toFixed(Math.max(3, decimalsOf(dstep)))) : v);
   const box = document.createElement('div');
   box.className = 'num';
   const r = document.createElement('input');
-  r.type = 'range'; r.min = min; r.max = max; r.step = step; r.value = obj[key];
+  r.type = 'range'; r.min = min * f; r.max = max * f; r.step = dstep; r.value = show(obj[key]);
   if (id) r.id = id;
   const n = document.createElement('input');
-  n.type = 'number'; n.min = min; n.step = step; n.value = obj[key];
-  const u = document.createElement('span'); u.className = 'unit'; u.textContent = unit;
+  n.type = 'number'; n.min = min * f; n.step = dstep; n.value = show(obj[key]);
+  const u = document.createElement('span'); u.className = 'unit'; u.textContent = conv ? 'in' : unit;
   const set = (v, src) => {
     v = parseFloat(v);
     if (!Number.isFinite(v)) return;
-    obj[key] = v;
+    obj[key] = conv ? Number((v / f).toFixed(4)) : v;
     if (src !== r) r.value = v;
     if (src !== n) n.value = v;
     onChange();
@@ -866,6 +913,7 @@ function compass(obj, key, { onChange, label, hint }) {
 }
 const openState = new Map();
 function section(title, open = true, intro = '') {
+  intro = unitText(intro);
   const d = document.createElement('details');
   const key = title.replace(/:.*$/, '');
   d.open = openState.has(key) ? openState.get(key) : open;
@@ -1056,7 +1104,7 @@ function buildPanel() {
       hint: 'True constant-radius fillet. Type any value; the slider covers common sizes. Faces stay flat and in place, and margins are measured from where the flat ends.' });
     const hintEl = document.createElement('span');
     hintEl.className = 'muted small'; hintEl.id = 'roundingHint';
-    if (lastRoundingMax) hintEl.textContent = `Up to ${(lastRoundingMax * 0.9).toFixed(2)} mm for this die (flats shrink as the radius grows).`;
+    if (lastRoundingMax) hintEl.textContent = `Up to ${len(lastRoundingMax * 0.9)} for this die (flats shrink as the radius grows).`;
     rf.appendChild(hintEl);
     bEdge.append(rf);
   }
@@ -1452,7 +1500,7 @@ function renderSet(body) {
     b.type = 'button';
     const entry = d.id === settings.activeDie ? settings : d;
     const own = overrideCount(entry.overrides);
-    b.innerHTML = `<strong>${escapeHtml(dieName(d))}${own ? ' <i class="own" title="Has its own settings">•</i>' : ''}</strong><span>${entry.size} mm</span>`;
+    b.innerHTML = `<strong>${escapeHtml(dieName(d))}${own ? ' <i class="own" title="Has its own settings">•</i>' : ''}</strong><span>${len(entry.size, entry.size % 1 ? 1 : 0)}</span>`;
     b.title = `Edit ${dieName(d)}`;
     b.onclick = () => activateDie(d.id);
     chip.appendChild(b);
@@ -1858,7 +1906,7 @@ function renderFaceEditor() {
   const posRow = document.createElement('div');
   posRow.className = 'face-head';
   posRow.innerHTML = `<span class="lbl">${nudges.length
-    ? `Position · <b>moved ${nudges.map(([, [x, y]]) => `${x >= 0 ? '+' : ''}${x.toFixed(2)}, ${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`).join('; ')}</b>`
+    ? `Position · <b>moved ${nudges.map(([, [x, y]]) => (inches() ? `${x >= 0 ? '+' : ''}${(x / INCH).toFixed(3)}, ${y >= 0 ? '+' : ''}${(y / INCH).toFixed(3)} in` : `${x >= 0 ? '+' : ''}${x.toFixed(2)}, ${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`)).join('; ')}</b>`
     : 'Position · drag the number on the die, or use the arrow keys'}</span>`;
   if (nudgeLimited) {
     const tip = document.createElement('p');
@@ -2427,15 +2475,14 @@ function balanceSummary(x, was) {
   const { b, size } = x;
   const um = b.offset * 1000;
   const lean = b.leanFace && um >= 1 ? `, heavy toward face ${escapeHtml(b.leanFace)}` : '';
-  const depths = b.depths ? `<div class="muted">Depths ${b.depths.min.toFixed(2)}–${b.depths.max.toFixed(2)} mm${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}</div>` : '';
+  const depths = b.depths ? `<div class="muted">Depths ${lenRange(b.depths.min, b.depths.max)}${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}</div>` : '';
   let before = '';
   if (was) {
-    const wum = was.b.offset * 1000;
     const change = was.b.offset > 1e-9 ? b.offset / was.b.offset - 1 : 0;
     const word = Math.abs(change) < 0.02 ? 'about the same' : change < 0 ? `${Math.round(-100 * change)}% closer to center` : `${Math.round(100 * change)}% further off center`;
-    before = `<div class="was-line"><span class="badge ${was.cls}">${was.word}</span> before: ${wum < 1 ? 'under 1' : wum.toFixed(0)} µm (${(100 * was.b.offset / was.size).toFixed(2)}%) → now ${word}</div>`;
+    before = `<div class="was-line"><span class="badge ${was.cls}">${was.word}</span> before: ${smallLen(was.b.offset)} (${(100 * was.b.offset / was.size).toFixed(2)}%) → now ${word}</div>`;
   }
-  return `<div>Center of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off center (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}${before}`;
+  return `<div>Center of mass ${smallLen(b.offset)} off center (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}${before}`;
 }
 
 // ---- comparing with an earlier version ----
@@ -2865,7 +2912,7 @@ function renderDrawingSection(body) {
   const floor = Math.max(0, ...(r?.drawFloor || []));
   if (floor > opts.margin + 0.005) {
     body.append(Object.assign(document.createElement('p'), { className: 'muted small',
-      textContent: `Closest allowed on this die: ${(Math.ceil(floor * 100) / 100).toFixed(2)} mm (${settings.border && settings.border !== 'none' ? 'face border' : 'sharp edges need solid material between engraved faces'}).` }));
+      textContent: `Closest allowed on this die: ${len(Math.ceil(floor * 100) / 100)} (${settings.border && settings.border !== 'none' ? 'face border' : 'sharp edges need solid material between engraved faces'}).` }));
   }
   body.append(remove);
 }
@@ -3012,7 +3059,7 @@ const textFontCache = { key: null, font: null };
 drawPage = createDrawPage({
   panel: $('#drawPanel'),
   stage: $('#drawStage'),
-  ui: { section, num, check, seg, field },
+  ui: { section, num, check, seg, field, len, unitText },
   state: () => ({
     type: settings.type, name: dieName(activeEntry()), result: results.get(settings.activeDie) || lastResult,
     drawing: settings.drawing, dice: settings.dice.map((d) => ({ id: d.id, name: dieName(d) })), activeId: settings.activeDie,
@@ -3074,6 +3121,8 @@ drawPage = createDrawPage({
   },
 });
 for (const b of document.querySelectorAll('.page-switch button')) b.onclick = () => setPage(b.dataset.page);
+for (const b of document.querySelectorAll('#unitsToggle button')) b.onclick = () => setUnits(b.dataset.units);
+renderUnitsToggle();
 
 // -------------------------------------------------------------- project bar --
 $('#projectName').oninput = (e) => { settings.projectName = e.target.value; save(); };

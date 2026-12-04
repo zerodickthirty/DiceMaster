@@ -1223,7 +1223,7 @@ export function createDrawPage(ctx) {
         ? 'The face border and its space to the numbers'
         : 'On sharp edges, engravings must leave solid material between neighboring faces, which';
       return Object.assign(document.createElement('p'), { className: 'muted small draw-floor',
-        textContent: `Closest allowed on this die: ${(Math.ceil(floor * 100) / 100).toFixed(2)} mm. ${why} keeps the drawing that far in. Rounded or chamfered edges, a shallower depth or embossing let it come closer.` });
+        textContent: `Closest allowed on this die: ${ui.len(Math.ceil(floor * 100) / 100)}. ${why} keeps the drawing that far in. Rounded or chamfered edges, a shallower depth or embossing let it come closer.` });
     }
 
     // Apply bar

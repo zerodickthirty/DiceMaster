@@ -263,6 +263,12 @@ draws a fresh set of rolls.
 
 ![Comparing with an earlier version](docs/images/balance-compare.png)
 
+### Millimeters or inches
+The **mm | in** switch next to the title shows every length in millimeters or inches: the controls, the
+status line, warnings, help text and the Balance page (center-of-mass offsets go to 0.0001 in). Type
+inches and the die is built to match (1 in = 25.4 mm exactly). The choice is remembered in this browser
+and isn't an undo step. Files are always saved in millimeters, which is what slicers expect for STL and 3MF.
+
 ### Works offline
 After one visit, DiceMaster keeps every file it needs (the app, fonts, the geometry engine) in the browser,
 so it opens and builds dice with no connection. Installing it to the home screen or as an app (from the
