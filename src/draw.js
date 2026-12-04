@@ -54,7 +54,7 @@ export function createDrawPage(ctx) {
     const frames = faces.map((f) => (f.flat?.length >= 3 ? faceDrawFrame(f) : null));
     const glyphs = faces.map(() => []);
     for (const g of r.glyphs || []) glyphs[g.face]?.push(...g.rings);
-    geo = { faces, frames, drawable, glyphs, names: r.faceNames || [] };
+    geo = { faces, frames, drawable, glyphs, names: r.faceNames || [], floor: faces.map((_, i) => r.drawFloor?.[i] || 0) };
     if (!drawable.includes(st.sel)) st.sel = drawable[0] ?? null;
   }
 
@@ -148,7 +148,8 @@ export function createDrawPage(ctx) {
       lg.lineJoin = 'round'; lg.lineWidth = 2 * clear * V.k; lg.stroke();
       lg.restore();
     }
-    const inner = insetPolygon(face.flat, Math.max(0, d.margin ?? 0.6));
+    // Same trim line the die uses: the chosen distance, or the die's minimum if larger.
+    const inner = insetPolygon(face.flat, Math.max(geo.floor[fi] || 0, d.margin ?? 0.6));
     g.save();
     g.setTransform(1, 0, 0, 1, 0, 0);
     if (big) { g.globalAlpha = 0.22; g.drawImage(layer, 0, 0); g.globalAlpha = 1; }
@@ -354,15 +355,28 @@ export function createDrawPage(ctx) {
     // How it's engraved
     const [dE, bE] = ui.section('On the die', false);
     const opts = { clear: d.clear ?? 0.4, margin: d.margin ?? 0.6 };
+    const note = document.createElement('div');
     bE.append(
       ui.num(opts, 'clear', { label: 'Space around numbers', min: 0, max: 2, step: 0.05, unit: 'mm', onChange: () => { ensureDraft().clear = opts.clear; ctx.commit(); renderAll({ panel: false }); },
         hint: 'The drawing stops this far from the numbers so they stay readable. 0 lets it run into them.' }),
-      ui.num(opts, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: () => { ensureDraft().margin = opts.margin; ctx.commit(); renderAll({ panel: false }); },
+      ui.num(opts, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: () => { ensureDraft().margin = opts.margin; ctx.commit(); renderAll({ panel: false }); note.replaceChildren(floorNote(opts.margin)); },
         hint: 'The drawing is trimmed to the dashed line. Inside a face border, or near steep sharp edges, it is trimmed further in so edges stay strong.' }),
+      note,
       Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'It is engraved (or embossed) with the same depth and style as the numbers.' }),
     );
 
+    note.replaceChildren(floorNote(opts.margin));
     p.append(dT, dF, dE);
+    function floorNote(margin) {
+      const floor = geo ? Math.max(0, ...geo.drawable.map((i) => geo.floor[i] || 0)) : 0;
+      if (floor <= Math.max(0, margin) + 0.005) return '';
+      const S = ctx.state();
+      const why = S.border && S.border !== 'none'
+        ? 'The face border and its space to the numbers'
+        : 'On sharp edges, engravings must leave solid material between neighbouring faces, which';
+      return Object.assign(document.createElement('p'), { className: 'muted small draw-floor',
+        textContent: `Closest allowed on this die: ${(Math.ceil(floor * 100) / 100).toFixed(2)} mm. ${why} keeps the drawing that far in. Rounded or chamfered edges, a shallower depth or embossing let it come closer.` });
+    }
 
     // Apply bar
     const bar = document.createElement('div');

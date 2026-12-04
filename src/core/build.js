@@ -264,6 +264,16 @@ export function faceDrawFrame(face) {
 }
 
 /** Faces a drawing goes on: the numbered ones. */
+/**
+ * Closest a drawing may come to face fi's edge (mm): the steep-edge minimum
+ * (see minFaceMargins) or, inside a face border, the border plus clearance.
+ * The drawing's own "distance from edge" can only add to this.
+ */
+export function drawingFloor(plan, settings, fi) {
+  const reach = plan.borderReachAt?.[fi] || 0;
+  return Math.max(plan.minMargin?.[fi] || 0, reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0);
+}
+
 export const drawFaces = (die) => die.faces.map((f, i) => i).filter((i) => !die.def.labelFaces || die.def.labelFaces(die.faces[i]));
 
 /**
@@ -633,8 +643,7 @@ export function buildDieMesh(wasm, settings, font) {
         if (ft.mirror) cs = keep(cs.mirror([1, 0]));
         if (ft.rot) cs = keep(cs.rotate(ft.rot));
         cs = keep(cs.translate(c));
-        const reach = plan.borderReachAt?.[fi] || 0;
-        const m = Math.max(plan.minMargin?.[fi] || 0, Math.max(0, dr.margin ?? 0.6), reach > 0 ? reach + Math.max(0, settings.borderClearance ?? 0.3) : 0);
+        const m = Math.max(drawingFloor(plan, settings, fi), Math.max(0, dr.margin ?? 0.6));
         const area = keep(keep(new CrossSection([face.flat], 'NonZero')).offset(-m, 'Miter', 4));
         cs = keep(cs.intersect(area));
         if (clear > 0 && labelCs.has(fi)) cs = keep(cs.subtract(keep(labelCs.get(fi).offset(clear, 'Round', 2, 24))));

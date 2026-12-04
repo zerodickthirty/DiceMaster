@@ -2165,8 +2165,14 @@ function renderDrawingSection(body) {
       hint: 'The drawing stops this far from the numbers so they stay readable. 0 lets it run into them.' }),
     num(opts, 'margin', { label: 'Distance from edge', min: 0, max: 3, step: 0.05, unit: 'mm', onChange: changed,
       hint: 'The drawing is trimmed this far inside each face. Inside a face border, or near steep sharp edges, it is trimmed further in so edges stay strong.' }),
-    remove,
   );
+  const r = results.get(settings.activeDie) || lastResult;
+  const floor = Math.max(0, ...(r?.drawFloor || []));
+  if (floor > opts.margin + 0.005) {
+    body.append(Object.assign(document.createElement('p'), { className: 'muted small',
+      textContent: `Closest allowed on this die: ${(Math.ceil(floor * 100) / 100).toFixed(2)} mm (${settings.border && settings.border !== 'none' ? 'face border' : 'sharp edges need solid material between engraved faces'}).` }));
+  }
+  body.append(remove);
 }
 const drawKeyOf = (d) => (d ? JSON.stringify({ s: d.strokes, f: d.faces, c: d.clear, m: d.margin }) : undefined);
 
@@ -2204,7 +2210,7 @@ drawPage = createDrawPage({
   state: () => ({
     type: settings.type, name: dieName(activeEntry()), result: results.get(settings.activeDie) || lastResult,
     drawing: settings.drawing, dice: settings.dice.map((d) => ({ id: d.id, name: dieName(d) })), activeId: settings.activeDie,
-    color: settings.color || '#e8e4dc', ink: settings.ink || '#1f2a44',
+    color: settings.color || '#e8e4dc', ink: settings.ink || '#1f2a44', border: settings.border,
   }),
   setDrawing: (v) => { settings.drawing = v; },
   commit: () => { syncActive(); save(); },
