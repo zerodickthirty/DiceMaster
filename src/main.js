@@ -255,6 +255,7 @@ const fontBuffers = new Map(); // key -> ArrayBuffer
 const customFonts = [];        // {key, name, source: 'upload'|'local'|'project'}
 let selectedFace = null;
 const results = new Map();     // dieId -> latest worker result
+let page = 'design';           // design | draw | balance
 let drawPage = null;           // the Draw page (created once the DOM helpers exist)
 let lastResult = null;         // active die's result
 let lastTexts = [];
@@ -317,7 +318,7 @@ function requestBuild({ all = false } = {}) {
   }
   const id = ++reqId;
   const jobs = settings.dice.map((d) => ({ dieId: d.id, fontKey: fontKeyOf(d), settings: dieSettings(d) }));
-  const buildAll = all || settings.viewMode === 'set';
+  const buildAll = all || settings.viewMode === 'set' || page === 'balance';
   // Active die first, so the one being edited appears first.
   const build = buildAll
     ? [settings.activeDie, ...settings.dice.map((d) => d.id).filter((x) => x !== settings.activeDie)]
@@ -1182,9 +1183,11 @@ function buildPanel() {
     label: 'Even out engraving volume', onChange: () => { onChange(); },
     hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the centre of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves, which set their own depth.',
   }));
-  const rep = document.createElement('div');
-  rep.id = 'balanceReport';
-  bBal.append(rep);
+  const toBal = document.createElement('button');
+  toBal.type = 'button'; toBal.className = 'link'; toBal.textContent = 'See the Balance Page';
+  toBal.title = 'Centre of mass and number odds for every die in the set';
+  toBal.onclick = () => setPage('balance');
+  bBal.append(toBal);
 
   // ------------------------------------------------------------- Layout --
   const [dLay, bLay] = section('Placement & scaling');
@@ -2320,41 +2323,99 @@ function balanceRating(offset, size) {
 }
 
 /** Centre-of-mass report for the dice built so far. */
-/** Second balance line: which numbers come up more or less often. */
-function oddsLine(odds, id = '', open = false) {
-  if (!odds?.length) return '';
-  const rows = odds.map((o) => ({ ...o, rel: o.p / o.fair - 1 }));
-  const pct = (x) => `${Math.abs(100 * x) < 0.01 ? '<0.01' : Math.abs(100 * x).toFixed(2)}%`;
+// -------------------------------------------------------------- balance ----
+// The Balance page: centre of mass and number odds for every die in the set.
+let balanceSort = 'odds'; // 'odds' (most likely first) | 'number' (face order)
+
+/** Per-number odds with their change from fair, or null. */
+function oddsRows(odds) {
+  if (!odds?.length) return null;
+  return odds.map((o) => ({ ...o, rel: o.p / o.fair - 1 }));
+}
+const oddsPct = (x) => `${Math.abs(100 * x) < 0.01 ? '<0.01' : Math.abs(100 * x).toFixed(2)}%`;
+
+/** "Most likely: 8 (…) · least likely: 13 (…)". */
+function oddsLine(rows) {
+  if (!rows) return '';
   const hi = Math.max(...rows.map((r) => r.rel)), lo = Math.min(...rows.map((r) => r.rel));
   if (hi - lo < 1e-4) return '<div class="odds">Every number equally likely (within 0.01%).</div>';
   const names = (v) => rows.filter((r) => Math.abs(r.rel - v) < 1e-7).map((r) => `<strong>${escapeHtml(r.name)}</strong>`).join(', ');
-  const sorted = [...rows].sort((a, b) => b.rel - a.rel);
-  const span = Math.max(hi, -lo) || 1;
-  const list = sorted.map((r) => `<li><span class="on">${escapeHtml(r.name)}</span><span class="bar"><i class="${r.rel >= 0 ? 'up' : 'down'}" style="width:${(50 * Math.abs(r.rel) / span).toFixed(1)}%"></i></span><span>${r.rel >= 0 ? '+' : '−'}${pct(r.rel)}</span><span class="muted">${(100 * r.p).toFixed(3)}%</span></li>`).join('');
-  return `<div class="odds">Most likely: ${names(hi)} (${pct(hi)} more often than fair) · least likely: ${names(lo)} (${pct(lo)} less often)</div>`
-    + `<details class="odds-all" data-die="${escapeHtml(id)}"${open ? ' open' : ''}><summary>All numbers</summary><ul>${list}</ul></details>`;
+  return `<div class="odds">Most likely: ${names(hi)} (${oddsPct(hi)} more often than fair) · least likely: ${names(lo)} (${oddsPct(lo)} less often)</div>`;
+}
+
+/** Sidebar version: "most likely 8 · least 13". */
+function oddsBrief(rows) {
+  const hi = Math.max(...rows.map((r) => r.rel)), lo = Math.min(...rows.map((r) => r.rel));
+  if (hi - lo < 1e-4) return '<div class="muted small">All numbers even</div>';
+  const top = (v) => rows.filter((r) => Math.abs(r.rel - v) < 1e-7).map((r) => escapeHtml(r.name)).join(', ');
+  return `<div class="small">Most likely <strong>${top(hi)}</strong> (+${oddsPct(hi)}) · least <strong>${top(lo)}</strong> (−${oddsPct(lo)})</div>`;
+}
+
+/** Bar chart of every number. `span` sets the scale (shared across the set). */
+function oddsBars(rows, span) {
+  const list = balanceSort === 'odds' ? [...rows].sort((a, b) => b.rel - a.rel) : rows;
+  return `<ul class="odds-bars${list.length > 24 ? ' many' : ''}">${list.map((r) => `<li title="${escapeHtml(r.name)}: ${(100 * r.p).toFixed(3)}% (fair ${(100 * r.fair).toFixed(3)}%)"><span class="on">${escapeHtml(r.name)}</span><span class="bar"><i class="${r.rel >= 0 ? 'up' : 'down'}" style="width:${Math.min(50, 50 * Math.abs(r.rel) / span).toFixed(1)}%"></i></span><span class="rel">${Math.abs(r.rel) < 1e-4 ? '' : r.rel >= 0 ? '+' : '−'}${oddsPct(r.rel)}</span><span class="muted">${(100 * r.p).toFixed(3)}%</span></li>`).join('')}</ul>`;
+}
+
+function balanceOf(d) {
+  const b = results.get(d.id)?.stats?.balance;
+  if (!b) return null;
+  const size = d.id === settings.activeDie ? settings.size : d.size;
+  const [cls, word] = balanceRating(b.offset, size);
+  return { b, size, cls, word, rows: oddsRows(b.odds) };
+}
+
+function balanceSummary(d, x) {
+  const { b, size } = x;
+  const um = b.offset * 1000;
+  const lean = b.leanFace && um >= 1 ? `, heavy toward face ${escapeHtml(b.leanFace)}` : '';
+  const depths = b.depths ? `<div class="muted">Depths ${b.depths.min.toFixed(2)}–${b.depths.max.toFixed(2)} mm${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}</div>` : '';
+  return `<div>Centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}`;
 }
 
 function renderBalance() {
-  const el = document.getElementById('balanceReport');
-  if (!el) return;
-  const openOdds = new Set([...el.querySelectorAll('details.odds-all[open]')].map((x) => x.dataset.die));
-  const rows = [];
-  const list = settings.viewMode === 'set' ? settings.dice : [activeEntry()];
-  for (const d of list) {
-    const r = results.get(d.id);
-    const b = r?.stats?.balance;
-    if (!b) continue;
-    const size = d.id === settings.activeDie ? settings.size : d.size;
-    const [cls, word] = balanceRating(b.offset, size);
-    const um = b.offset * 1000;
-    const lean = b.leanFace && um >= 1 ? `, heavy toward face ${escapeHtml(b.leanFace)}` : '';
-    const depths = b.depths ? ` · depths ${b.depths.min.toFixed(2)}–${b.depths.max.toFixed(2)} mm${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}` : '';
-    rows.push(`<li><span class="badge ${cls}">${word}</span> <strong>${escapeHtml(dieName(d))}</strong>: centre of mass ${um < 1 ? 'under 1' : um.toFixed(0)} µm off centre (${(100 * b.offset / size).toFixed(2)}% of size)${lean}${depths}${oddsLine(b.odds, d.id, openOdds.has(String(d.id)))}</li>`);
-  }
-  el.innerHTML = rows.length
-    ? `<ul class="balance-list">${rows.join('')}</ul><p class="muted small">Measured on the finished mesh, against the same die without numbers, assuming solid material. Under 0.1% of the die's size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice (a die settles on a face in proportion to how much of the view from its centre of mass that face fills); real rolls also depend on the table, the throw and edge wear.</p>`
-    : '<p class="muted small">Builds in progress…</p>';
+  if (page !== 'balance') return;
+  const panel = document.getElementById('balancePanel');
+  const stage = document.getElementById('balanceStage');
+  const dice = settings.dice;
+  const all = dice.map((d) => ({ d, x: balanceOf(d) }));
+  const ready = all.filter((a) => a.x);
+  // One scale for every chart, so the dice can be compared at a glance.
+  const span = Math.max(1e-4, ...ready.flatMap((a) => (a.x.rows || []).map((r) => Math.abs(r.rel))));
+  const pending = dice.length - ready.length;
+
+  // Sidebar: the set at a glance, and the balancing option.
+  panel.innerHTML = `<div class="balance-intro">
+      <p>Each die's centre of mass, measured on the finished mesh against the same die without numbers (solid material), and how that changes which numbers come up.</p>
+      <ul class="balance-list">${all.map(({ d, x }) => `<li><button type="button" class="link bal-jump" data-die="${escapeHtml(d.id)}">${escapeHtml(dieName(d))}</button> ${x
+        ? `<span class="badge ${x.cls}">${x.word}</span> <span class="muted">${(100 * x.b.offset / x.size).toFixed(2)}%</span>${x.rows ? oddsBrief(x.rows) : ''}`
+        : '<span class="muted">building…</span>'}</li>`).join('')}</ul>
+    </div>`;
+  const opts = document.createElement('div');
+  opts.className = 'balance-intro';
+  opts.append(check(settings, 'balance', {
+    label: 'Even out engraving volume (all dice)', onChange: () => { syncActive(); buildPanel(); rebuild(); },
+    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the centre of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves. Dice with their own setting for this (in Surface › Balance, for one die) keep it.',
+  }));
+  const note = document.createElement('p');
+  note.className = 'muted small';
+  note.textContent = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its centre of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear.';
+  opts.append(note);
+  panel.append(opts);
+  for (const b of panel.querySelectorAll('.bal-jump')) b.onclick = () => stage.querySelector(`[data-card="${CSS.escape(b.dataset.die)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  // Stage: one card per die, with every number.
+  const scroll = stage.querySelector('.balance-grid')?.scrollTop || 0;
+  stage.innerHTML = `<div class="balance-head"><h2>Balance: ${dice.length === 1 ? escapeHtml(dieName(dice[0])) : `whole set (${dice.length} dice)`}</h2>
+      <span class="muted small">${pending ? `Building ${pending} ${pending > 1 ? 'dice' : 'die'}…` : `Bars share one scale: full width is ${oddsPct(span)} from fair.`}</span>
+      <div class="seg balance-sort" role="group" aria-label="Sort numbers"><button type="button" data-sort="odds" class="${balanceSort === 'odds' ? 'on' : ''}">Most Likely First</button><button type="button" data-sort="number" class="${balanceSort === 'number' ? 'on' : ''}">Face Order</button></div>
+    </div>
+    <div class="balance-grid">${all.map(({ d, x }) => `<section class="balance-card" data-card="${escapeHtml(d.id)}">
+      <h3>${escapeHtml(dieName(d))} ${x ? `<span class="badge ${x.cls}">${x.word}</span>` : ''}</h3>
+      ${x ? `${balanceSummary(d, x)}${oddsLine(x.rows)}${x.rows ? oddsBars(x.rows, span) : ''}` : '<p class="muted">Building…</p>'}
+    </section>`).join('')}</div>`;
+  stage.querySelector('.balance-grid').scrollTop = scroll;
+  for (const b of stage.querySelectorAll('[data-sort]')) b.onclick = () => { balanceSort = b.dataset.sort; renderBalance(); };
 }
 
 // -------------------------------------------------------------- presets ----
@@ -2788,15 +2849,23 @@ function applyDrawing(applied) {
   }
 }
 
-function setPage(page) {
+function setPage(next) {
+  const prev = page;
+  page = next;
   const draw = page === 'draw';
   document.body.classList.toggle('page-draw', draw);
+  document.body.classList.toggle('page-balance', page === 'balance');
   for (const b of document.querySelectorAll('.page-switch button')) {
     const on = b.dataset.page === page;
     b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
   }
   closeExportMenu();
   if (draw) { selectFace(null); drawPage.show(); } else drawPage.hide();
+  if (page === 'balance') {
+    selectFace(null);
+    renderBalance();
+    if (prev !== 'balance') requestBuild({ all: true }); // the whole set (unchanged dice come from cache)
+  }
   window.scrollTo(0, 0);
 }
 

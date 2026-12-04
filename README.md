@@ -19,7 +19,7 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 ## Features
 
 ### Finding your way around
-- **Six tabs:** Set (dice, presets, preview), Shape (die and edges), Numbers (font & text, glyphs, images), Surface (engraving, face border, balance), Layout (placement and faces) and Output (file options, picture, blank cores).
+- **Six tabs:** Set (dice, presets, preview), Shape (die and edges), Numbers (font & text, glyphs, images), Surface (engraving, face border, balance option), Layout (placement and faces) and Output (file options, picture, blank cores).
 - **Search settings** finds any setting across all tabs by its name or its help text.
 - **Editing strip:** always visible under the tabs, it shows which die you're on and whether changes go to the Whole Set or Only that die. A dot on a tab means this die has its own values there.
 - **Advanced** folds away settings most people never touch (kerning, the 6/9 marker, rotation and offsets, mesh quality, wireframe).
@@ -239,13 +239,18 @@ volume** cuts faces with more ink (like "20") a little shallower and faces with 
 
 ![Balance report](docs/images/balance.png)
 
-A second line names the number most likely to come up and the one least likely, with how much more or
-less often than a fair die. **All numbers** opens the full list with a bar for each. The estimate uses
-the usual model for weighted dice: the die settles on a face in proportion to how much of the view from
-its centre of mass that face fills, and the number read is the face on top (or, on a D4, the face that is
-down). Unnumbered faces such as crystal tips count as rerolls.
+The report itself is on the **Balance** page (the third tab, next to Design and Graphics), which builds
+and shows the whole set at once. The sidebar lists every die with its rating and its most and least likely
+numbers; click a name to jump to its card. Each card gives the centre-of-mass offset, the heavy face, and a
+bar for every number showing how much more or less often it comes up than on a fair die. All the bars share
+one scale, so the dice can be compared at a glance; sort them **Most Likely First** or in **Face Order**.
+**Even out engraving volume** can be switched on for the whole set from the same page.
 
-![Number odds](docs/images/balance-odds.png)
+The estimate uses the usual model for weighted dice: the die settles on a face in proportion to how much of
+the view from its centre of mass that face fills, and the number read is the face on top (or, on a D4, the
+face that is down). Unnumbered faces such as crystal tips count as rerolls.
+
+![Balance page](docs/images/balance-page.png)
 
 ### Undo, share links and pictures
 - **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. Hover them to see what they'll undo or redo.

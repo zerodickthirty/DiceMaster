@@ -327,13 +327,38 @@ body.page-draw .status { bottom: 112px; }
 .draw-3d canvas { width: 100%; height: 100%; display: block; cursor: grab; }
 .draw-3d-face { position: absolute; left: 6px; bottom: 6px; z-index: 1; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 2px 7px; cursor: pointer; color: var(--text); }
 @media (max-width: 700px) { .draw-3d { width: 38%; top: 48px; } }
-.balance-list .odds { margin-top: 3px; }
-.odds-all summary { cursor: pointer; color: var(--muted, #777); font-size: 12px; margin-top: 2px; }
-.odds-all ul { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.odds-all li { display: grid; grid-template-columns: 2.5em 1fr 4.5em 4.5em; gap: 6px; align-items: center; }
-.odds-all .on { font-weight: 600; text-align: right; }
-.odds-all .bar { position: relative; height: 8px; background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 4px; overflow: hidden; }
-.odds-all .bar::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, currentColor 35%, transparent); }
-.odds-all .bar i { position: absolute; top: 0; bottom: 0; }
-.odds-all .bar i.up { left: 50%; background: #3a8f5c; }
-.odds-all .bar i.down { right: 50%; background: #c0573e; }
+
+/* ---- Balance page ---- */
+.balance-panel, .balance-stage { display: none; }
+body.page-balance .panel-top, body.page-balance #controls, body.page-balance #warnings, body.page-balance .side > .actions { display: none; }
+body.page-balance #view, body.page-balance .legend, body.page-balance #facePop { display: none !important; }
+body.page-balance .balance-panel { display: flex; flex-direction: column; flex: 1; }
+body.page-balance .balance-stage { display: flex; flex-direction: column; position: absolute; inset: 0; background: var(--bg); }
+.balance-intro { padding: 4px 16px 12px; }
+.balance-intro p { margin: 0 0 8px; line-height: 1.45; }
+.balance-intro .balance-list li { line-height: 1.5; }
+.balance-intro .bal-jump { font-weight: 600; padding: 0; }
+.balance-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 14px 18px 10px; border-bottom: 1px solid var(--line); flex: none; }
+.balance-head h2 { margin: 0; font-size: 17px; }
+.balance-head .balance-sort { margin-left: auto; font-size: 13px; }
+.balance-head .balance-sort button { padding: 5px 10px; flex: none; }
+.balance-sort button.on { background: var(--accent); color: #fff; }
+.balance-grid { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 60px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; align-content: start; }
+.balance-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; scroll-margin-top: 14px; }
+.balance-card h3 { margin: 0 0 6px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.balance-card .odds { margin-top: 4px; }
+.odds-bars { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.odds-bars.many { max-height: 460px; overflow: auto; padding-right: 4px; }
+.odds-bars li { display: grid; grid-template-columns: 2.6em 1fr 4.6em 4.6em; gap: 6px; align-items: center; }
+.odds-bars .on { font-weight: 600; text-align: right; }
+.odds-bars .rel { text-align: right; }
+.odds-bars .muted { text-align: right; }
+.odds-bars .bar { position: relative; height: 8px; background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 4px; overflow: hidden; }
+.odds-bars .bar::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, currentColor 35%, transparent); }
+.odds-bars .bar i { position: absolute; top: 0; bottom: 0; }
+.odds-bars .bar i.up { left: 50%; background: #3a8f5c; }
+.odds-bars .bar i.down { right: 50%; background: #c0573e; }
+@media (max-width: 760px) {
+  body.page-balance .stage { height: 56vh; height: 56svh; }
+  .balance-grid { grid-template-columns: 1fr; padding: 12px; }
+}
