@@ -22,7 +22,7 @@ export function createDrawPage(ctx) {
   // ctx: { panel, stage, ui: { section, num, check, seg, field },
   //        state() -> { type, name, result, drawing, dice:[{id,name}], activeId, color, ink },
   //        commit(), activateDie(id), apply(applied|null), back() }
-  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all', mode: 'draw', pmode: 'face' };
+  const st = { tool: 'pen', width: 0.8, sel: null, symmetric: false, stroke: null, view: 'face', where: 'all', mode: 'draw', pmode: 'face', angleDrag: 'turn' };
   try { if (localStorage.getItem('dicemaster.drawView') === 'net') st.view = 'net'; } catch {}
   let geo = null; // { faces, frames, drawable, glyphs, names, key }
 
@@ -834,7 +834,11 @@ export function createDrawPage(ctx) {
       const cv = document.createElement('canvas');
       cv.className = 'angle-canvas';
       cv.style.touchAction = 'none';
-      bV.append(cv, Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Drag the picture here to move it. Outlined faces carry it.' }));
+      const dragSeg = ui.seg(st, 'angleDrag', [['turn', 'Turn Die'], ['move', 'Move Picture']], { label: 'Drag to', onChange: () => { note.textContent = dragNote(); },
+        hint: 'Turn Die: drag the die to turn it under the picture, which changes the viewing angle and where the picture lands on the faces.\nMove Picture: drag to slide the picture over the die.' });
+      const dragNote = () => (st.angleDrag === 'move' ? 'Drag to slide the picture over the die.' : 'Drag the die to turn it under the picture.');
+      const note = Object.assign(document.createElement('p'), { className: 'muted small', textContent: dragNote() });
+      bV.append(cv, dragSeg, note);
       p.append(dV);
       angleCanvas = cv;
       let drag = null;
@@ -842,16 +846,29 @@ export function createDrawPage(ctx) {
         if (!angleView) return;
         const pr = ctx.state().projection;
         cv.setPointerCapture(e.pointerId);
-        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: pr.ox || 0, oy: pr.oy || 0, F: angleView.F, k: angleView.k };
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: pr.ox || 0, oy: pr.oy || 0, turn: pr.turn || 0, tilt: pr.tilt || 0, F: angleView.F, k: angleView.k, mode: st.angleDrag };
+        cv.style.cursor = 'grabbing';
       });
       cv.addEventListener('pointermove', (e) => {
         if (!drag || drag.id !== e.pointerId) return;
-        const dx = (e.clientX - drag.x) / drag.k, dy = -(e.clientY - drag.y) / drag.k;
-        const r3 = (v) => Math.round(v * 1000) / 1000;
-        ctx.pictures.moveProjection(r3(drag.ox + dx / (2 * drag.F.hw)), r3(drag.oy + dy / (2 * drag.F.hh)), false);
+        if (drag.mode === 'turn') {
+          // The die follows the pointer: swing the viewing direction the other way.
+          const lim = (v) => Math.max(-60, Math.min(60, Math.round(v)));
+          ctx.pictures.aimProjection(lim(drag.turn - (e.clientX - drag.x) * 0.4), lim(drag.tilt - (e.clientY - drag.y) * 0.4), false);
+        } else {
+          const dx = (e.clientX - drag.x) / drag.k, dy = -(e.clientY - drag.y) / drag.k;
+          const r3 = (v) => Math.round(v * 1000) / 1000;
+          ctx.pictures.moveProjection(r3(drag.ox + dx / (2 * drag.F.hw)), r3(drag.oy + dy / (2 * drag.F.hh)), false);
+        }
         renderAngle(cv); drawBig();
       });
-      const end = (e) => { if (drag && drag.id === e.pointerId) { drag = null; const pr = ctx.state().projection; ctx.pictures.moveProjection(pr.ox || 0, pr.oy || 0, true); } };
+      const end = (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        const mode = drag.mode; drag = null; cv.style.cursor = '';
+        const pr = ctx.state().projection;
+        if (mode === 'turn') ctx.pictures.aimProjection(pr.turn || 0, pr.tilt || 0, true);
+        else ctx.pictures.moveProjection(pr.ox || 0, pr.oy || 0, true);
+      };
       cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
       requestAnimationFrame(() => renderAngle(cv));
     } else angleCanvas = null;

@@ -214,10 +214,13 @@ export function projectionFrame(faces, p, pic) {
   if (!Math.hypot(...d0)) d0 = faces[chosen[0]].normal;
   // "Up" on screen: the world's +Z where possible, so the aim feels natural.
   const world = Math.abs(d0[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
-  const right0 = norm(cross(world, d0)), up0 = cross(d0, right0);
+  const right0 = norm(cross(world, d0));
   const turn = ((p.turn || 0) * Math.PI) / 180, tilt = ((p.tilt || 0) * Math.PI) / 180;
-  const right1 = rotAbout(right0, up0, turn);
-  const dir = norm(rotAbout(rotAbout(d0, up0, turn), right1, tilt));
+  // Turn about the vertical (like orbiting the 3D view), then tilt about the new right-hand axis.
+  const d1 = rotAbout(d0, world, turn);
+  const c1 = cross(world, d1);
+  const right1 = Math.hypot(...c1) > 1e-6 ? norm(c1) : rotAbout(right0, world, turn);
+  const dir = norm(rotAbout(d1, right1, tilt));
   let up = norm(cross(dir, right1)), right = norm(cross(up, dir));
   const a = ((p.rot || 0) * Math.PI) / 180;
   [right, up] = [right.map((x, i) => x * Math.cos(a) + up[i] * Math.sin(a)), up.map((x, i) => -right[i] * Math.sin(a) + x * Math.cos(a))];

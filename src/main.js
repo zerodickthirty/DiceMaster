@@ -2184,7 +2184,7 @@ function renderProjectionControls(el) {
     num(T, 'tilt', { label: 'Aim up/down', min: -60, max: 60, step: 1, unit: '°', onChange: () => set({ tilt: T.tilt }) }),
     num(T, 'rot', { label: 'Turn picture', min: -180, max: 180, step: 1, unit: '°', onChange: () => set({ rot: T.rot }) }),
     num(T, 'zoom', { label: 'Zoom', min: 0.5, max: 4, step: 0.05, unit: '×', onChange: () => set({ zoom: T.zoom }),
-      hint: 'Drag the picture in the "Seen from the viewing angle" preview to move it.' }),
+      hint: 'In the "Seen from the viewing angle" preview, drag the die to turn it under the picture, or switch to Move Picture to slide the picture.' }),
     ...((T.ox || T.oy) ? [Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Reset Position', onclick: () => { const n = { ...settings.projection }; delete n.ox; delete n.oy; settings.projection = n; afterPictureChange(true); } })] : []),
     num(T, 'depth', { label: 'Depth', min: 0.2, max: 2.5, step: 0.05, unit: 'mm', onChange: () => set({ depth: T.depth }) }),
     num(T, 'contrast', { label: 'Contrast', min: 0.5, max: 3, step: 0.05, unit: '×', onChange: () => set({ contrast: T.contrast }) }),
@@ -2720,6 +2720,13 @@ drawPage = createDrawPage({
       if (faces.has(fi)) faces.delete(fi); else faces.add(fi);
       settings.projection = { ...p, faces: [...faces].sort((a, b) => a - b) };
       afterPictureChange(true);
+    },
+    aimProjection: (turn, tilt, final) => {
+      const p = settings.projection;
+      if (!p?.id) return;
+      settings.projection = { ...p, turn, tilt };
+      if (!turn) delete settings.projection.turn; if (!tilt) delete settings.projection.tilt;
+      if (final) afterPictureChange(true);
     },
     moveProjection: (ox, oy, final) => {
       const p = settings.projection;
