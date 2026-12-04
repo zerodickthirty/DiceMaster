@@ -56,14 +56,29 @@ for (const type of Object.keys(DICE)) {
   }
 }
 
-test('uniform sizing gives identical character height on every face', () => {
-  const plan = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fit', uniform: true }), font);
+test('uniform fixed sizing gives identical character height on every face, even when it has to shrink', () => {
+  const plan = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fixed', size: 6, uniform: true }), font);
   const sizes = new Set(plan.items.map((it) => it.scale.toFixed(6)));
   assert.equal(sizes.size, 1);
+  assert.ok(plan.items[0].scale < 6);
 });
 
-test('non-uniform fit lets single digits grow larger than double digits', () => {
-  const plan = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fit', uniform: false }), font);
+for (const type of ['d4', 'd6', 'd8', 'd10', 'd12', 'd20']) {
+  test(`${type} fit to space: every label grows until it touches the edge margin (uniform ignored)`, () => {
+    for (const uniform of [true, false]) {
+      const s = settingsFor(type, { mode: 'box', sizeMode: 'fit', uniform });
+      const plan = planLabels(s, font);
+      for (const it of plan.items) {
+        const hull = convexHull(labelOutlines(it, font, s).flat(2));
+        const gap = -maxViolation(it.face.flat, hull);
+        assert.ok(Math.abs(gap - it.lopts.margin) < 0.05, `${type} "${it.inst.text}" gap ${gap.toFixed(3)} vs margin ${it.lopts.margin.toFixed(3)}`);
+      }
+    }
+  });
+}
+
+test('fit lets single digits grow larger than double digits', () => {
+  const plan = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fit', uniform: true }), font);
   const one = plan.items.find((it) => it.inst.text === '1').scale;
   const twenty = plan.items.find((it) => it.inst.text === '20').scale;
   assert.ok(one > twenty * 1.1, `1:${one} 20:${twenty}`);
@@ -305,7 +320,7 @@ test('per-face partial override: only the overridden key differs', () => {
 
 test('glyph table: replaces text, scales size, face edit wins, applies to d4 corners', () => {
   const glyphs = { 20: { text: 'XX' }, 1: { scale: 0.5 }, 7: { mark: 'dot' }, 3: { text: 'III' } };
-  const s = settingsFor('d20', { mode: 'box', sizeMode: 'fit', uniform: true }, { glyphs, faceOverrides: {} });
+  const s = settingsFor('d20', { mode: 'box', sizeMode: 'fixed', size: 3, uniform: true }, { glyphs, faceOverrides: {} });
   const plan = planLabels(s, font);
   const by = (v) => plan.items.find((it) => it.inst.value === v);
   assert.equal(by('20').inst.text, 'XX');
@@ -337,10 +352,11 @@ test('d00 glyph keys are separate from plain numbers', () => {
 });
 
 test('setScale caps uniform height so a set can match', () => {
-  const a = planLabels(settingsFor('d6', { mode: 'box', sizeMode: 'fit' }), font);
-  const b = planLabels(settingsFor('d20', { mode: 'box', sizeMode: 'fit' }), font);
+  const L = { mode: 'box', sizeMode: 'fixed', size: 12 };
+  const a = planLabels(settingsFor('d6', L), font);
+  const b = planLabels(settingsFor('d20', L), font);
   const cap = Math.min(a.uniformBase, b.uniformBase);
-  const a2 = planLabels(settingsFor('d6', { mode: 'box', sizeMode: 'fit' }, { setScale: cap }), font);
+  const a2 = planLabels(settingsFor('d6', L, { setScale: cap }), font);
   assert.ok(a2.items.every((it) => Math.abs(it.scale - cap) < 1e-9));
   assert.ok(a.uniformBase > cap * 1.5, 'd6 alone would be much bigger');
 });
@@ -548,7 +564,7 @@ test('nudge: label moves by the offset when there is room, and is clamped to the
   assert.ok(Math.abs(Math.max(...pts.map((q) => q[1])) - Math.max(...region.map((q) => q[1]))) < 0.02);
   // Other faces untouched; per-label on multi-number D4 faces.
   assert.deepEqual(big.items.find((x) => x.fi !== fi).pos, plain.items.find((x) => x.fi !== fi).pos);
-  const d4 = settingsFor('d4', {}, { d4Style: 'vertex' });
+  const d4 = settingsFor('d4', { sizeMode: 'fixed', size: 3 }, { d4Style: 'vertex' });
   const d4a = planLabels(d4, font);
   // Corner numbers sit pushed into their corners; nudge one toward the middle.
   const dir = d4a.items.filter((x) => x.fi === 0)[1].inst.direction;

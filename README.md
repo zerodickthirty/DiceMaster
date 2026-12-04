@@ -71,7 +71,8 @@ More shapes:
 A project is a **set** of dice. Each die keeps its own type, size and face edits, while font,
 placement, edges, depth, draft, glyphs and images are shared. Switch to **Whole set** to see every
 die side by side, and click any die to edit it. Use **Match character height across the set** to
-give every die the same height: the largest that fits all of them.
+give every die the same height: the largest that fits all of them (for dice set to a fixed
+height with **Same size on all faces**; Fit to space always fills each face).
 
 The **Glyphs** table lists every value used anywhere in the set (0–20, plus 00%–90% for the
 percentile die). In one place you can:
@@ -112,9 +113,10 @@ The preview can outline the allowed area (blue) and each label's bounds (red).
 ![Placement modes](docs/images/placement-modes.png)
 
 ### Consistent character sizing
-Size by character height in mm, so "1" and "20" are the same height. Or fit labels as large as
-the space allows, either the same size on every face or the largest that fits each face.
-Requested sizes only shrink when they'd cross the margin, and you're told when that happens.
+Size by character height in mm, so "1" and "20" are the same height. Or choose **Fit to space**:
+every number grows to the largest size that fits inside the edge margin on its own face, so single
+digits come out bigger than double digits. Fixed heights only shrink when they'd cross the margin
+(on every face, with **Same size on all faces**), and you're told when that happens.
 
 ![Uniform vs per-face sizing](docs/images/uniform-sizing.png)
 
@@ -236,7 +238,7 @@ Size options:
 
 - **Fixed height:** cap height in mm, so "1" and "20" are the same height. The label shrinks only if it would cross the margin, and you get a warning when that happens.
 - **Fit to space:** the largest size that fits, times a fill factor.
-- **Same size on all faces:** one height for the whole die, the largest that fits every face.
+- **Same size on all faces** (Fixed height): if the height has to shrink on any face to stay inside the margin, every face shrinks to match.
 
 **Per-face placement:** click a face on the die or in the face chips. The face editor shows the
 full placement controls (mode, justification direction, size, margin, rotation). Only the

@@ -798,15 +798,17 @@ function layoutControls(L, onChange, el) {
     }),
   );
   if (L.sizeMode === 'fixed') {
-    el.append(num(L, 'size', { label: 'Character height', min: 1, max: 20, step: 0.1, unit: 'mm', onChange: changed,
-      hint: 'Cap height of the font. "1" and "20" get the same height. Shrinks only if it would cross the margin.' }));
+    el.append(
+      num(L, 'size', { label: 'Character height', min: 1, max: 20, step: 0.1, unit: 'mm', onChange: changed,
+        hint: 'Cap height of the font. "1" and "20" get the same height. Shrinks only if it would cross the margin.' }),
+      check(L, 'uniform', { label: 'Same size on all faces', onChange: changed,
+        hint: 'If the height has to shrink on any face to stay inside the margin, shrink every face to match.' }),
+    );
   } else {
     el.append(num(L, 'fill', { label: 'Fill', min: 0.3, max: 1, step: 0.01, unit: '×', onChange: changed,
-      hint: 'Fraction of the largest size that fits.' }));
+      hint: 'Each number grows to the largest size that fits inside the edge margin on its own face, so single digits end up bigger than double digits. Fill scales that down (1 = touching the margin).' }));
   }
   el.append(
-    check(L, 'uniform', { label: 'Same size on all faces', onChange: changed,
-      hint: 'Use one character height for the whole die: the largest that fits on every face.' }),
     advanced('placement',
       num(L, 'rotation', { label: 'Rotation', min: -180, max: 180, step: 1, unit: '°', onChange: changed }),
       L.mode === 'center' && num(L, 'offsetX', { label: 'Offset X', min: -5, max: 5, step: 0.05, unit: 'mm', onChange: changed }),
@@ -1317,7 +1319,7 @@ function renderSet(body) {
   }
   body.appendChild(check(settings, 'matchSet', {
     label: 'Match character height across the set',
-    hint: 'Every die uses the same character height: the largest that fits on all of them. Applies to dice with "Same size on all faces".',
+    hint: 'Every die uses the same character height: the largest that fits on all of them. Applies to dice set to Fixed height with "Same size on all faces"; Fit to space always fills each face.',
     onChange: () => { rebuild(); },
   }));
 }

@@ -427,7 +427,7 @@ export function planLabels(settings, font) {
       const { L: Li } = inst;
       const mark = inst.graphic ? 'none' : (inst.mark
         ?? (needsOrientationMark(inst.text, multi ? [] : allTexts) ? settings.orientationMark : 'none'));
-      const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.003 };
+      const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.0005 };
       const base = inst.graphic ? buildGraphicLabel(inst.graphic) : buildLabel(font, inst.text, opts);
       if (!base) { warnings.push(`Face ${faceNames[fi]}: "${inst.text}" has no drawable glyphs in this font`); continue; }
       let ang = (Li.rotation * Math.PI) / 180;
@@ -452,13 +452,16 @@ export function planLabels(settings, font) {
   // Decide scales. Each label has a relative size g (from the glyph table or
   // a face edit). Sizes are worked out as a "base" height that g multiplies:
   //  - fixed: base = requested height
-  //  - fit:   base = largest that fits (g > 1 can't exceed the space)
+  //  - fit:   base = largest that fits inside the margin on its own face
+  //           (g > 1 can't exceed the space). Every fitted label fills its
+  //           face, so "same size on all faces" only applies to fixed sizes.
   // Uniform labels share one base: the largest every one of them can take.
   // settings.setScale caps that base so a whole set can match.
+  const isUniform = (it) => it.Li.uniform && it.Li.sizeMode !== 'fit';
   const baseWant = (it) => (it.Li.sizeMode === 'fit'
     ? (it.analysis.fit * it.Li.fill) / Math.max(it.g, 1)
     : it.Li.size);
-  const uniformItems = items.filter((it) => it.Li.uniform);
+  const uniformItems = items.filter(isUniform);
   let uniformBase = uniformItems.length
     ? Math.min(...uniformItems.map((it) => Math.min(baseWant(it), it.analysis.fit / it.g)))
     : 0;
@@ -466,8 +469,8 @@ export function planLabels(settings, font) {
   if (settings.setScale > 0 && uniformBase > settings.setScale) uniformBase = settings.setScale;
   for (const it of items) {
     const want = baseWant(it) * it.g;
-    const s = it.Li.uniform ? uniformBase * it.g : Math.min(want, it.analysis.fit);
-    if (it.Li.sizeMode === 'fixed' && s < want - 1e-6 && !(settings.setScale > 0 && it.Li.uniform && ownUniformBase * it.g >= want - 1e-6)) {
+    const s = isUniform(it) ? uniformBase * it.g : Math.min(want, it.analysis.fit);
+    if (it.Li.sizeMode === 'fixed' && s < want - 1e-6 && !(settings.setScale > 0 && isUniform(it) && ownUniformBase * it.g >= want - 1e-6)) {
       it.shrunk = true;
     }
     it.scale = s;
@@ -490,7 +493,7 @@ export function planLabels(settings, font) {
     const min = Math.min(...shrunk.map((it) => it.scale));
     warnings.push(
       `Requested ${items[0].Li.size} mm characters don't fit inside the margin on ${new Set(shrunk.map((x) => x.fi)).size} face(s); ` +
-      `reduced to ${min.toFixed(2)} mm${items[0].Li.uniform ? ' on all faces (uniform)' : ''}.`,
+      `reduced to ${min.toFixed(2)} mm${isUniform(items[0]) ? ' on all faces (uniform)' : ''}.`,
     );
   }
   const contents = resolved.map((r, i) => (multi && !faceOv(i).graphic
