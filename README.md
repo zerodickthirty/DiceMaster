@@ -19,17 +19,20 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 ## Features
 
 ### Finding your way around
-- **Six tabs:** Set (dice, presets, preview), Shape (die and edges), Numbers (font & text, glyphs, images), Surface (engraving, face border, balance option), Layout (placement and faces) and Output (file options, picture, blank cores).
+- **Three pages:** **Design** (the settings and the 3D view), **Graphics** (drawings and pictures on the faces) and **Balance** (the whole set's balance report).
+- **Three tabs on the Design page:** **Dice** (the dice in the set, die type and size, edges, style presets, blank cores), **Numbers** (font and text, placement and scaling, faces, glyphs, images) and **Surface** (engraving, the balance option, face border, and a summary of the die's graphics with a link to the Graphics page).
+- **Project ▾** (next to the project name) holds Save to File, Open File…, Copy Share Link, New Project and the Browser Storage readout.
+- **⚙ Preferences** (next to the title) holds how the preview looks: die and number colors, Painted or Unpainted finish, margins, banana for scale, and turning to a selected face. None of these change the dice or are undo steps.
 - **Search settings** finds any setting across all tabs by its name or its help text.
 - **Editing strip:** always visible under the tabs, it shows which die you're on and whether changes go to the Whole Set or Only that die. A dot on a tab means this die has its own values there.
 - **Advanced** folds away settings most people never touch (kerning, the 6/9 marker, rotation and offsets, mesh quality, wireframe).
 - **?** next to a setting or section shows its help: hover on a computer, tap on a phone.
-- **Export ▾** holds every download: this die, the whole set, blank cores and a picture.
+- **Export ▾** holds every download: this die, the whole set, blank cores and a picture (the balance report's PDF is saved from the Balance page). Its **Options** group sets the picture's size, background and shape, and the curve tolerance and edge detail of exported files.
 - Clicking a face opens its editor beside the 3D view (a sheet along the bottom on phones). **Done** or Esc closes it.
 
 ### Picture relief
 Cut a photo or picture into chosen faces with varying depth, like a lithophane: dark areas are cut deepest and white stays at the surface, so paint, ink or side light brings the picture out.
-- On the **Graphics** page (formerly Draw), switch to **Pictures**, add a picture, and click faces (in the strip, or in the Unfolded view) to choose which show it. The face editor's **Add a Picture to This Face…** and the Surface tab's **Picture Relief** section jump straight there. Each face can have its own picture, or use **Use on Every Numbered Face**. Picture changes go on the die straight away (no Apply needed).
+- On the **Graphics** page (formerly Draw), switch to **Pictures**, add a picture, and click faces (in the strip, or in the Unfolded view) to choose which show it. The face editor's **Add a Picture to This Face…** and the Surface tab's **Graphics** summary jump straight there. Each face can have its own picture, or use **Use on Every Numbered Face**. Picture changes go on the die straight away (no Apply needed).
 - **Number:** *Number on top* fills the face around the number, leaving a small uncut gap so the number stays readable; *Picture only* shows the picture instead of the number.
 - Per face: depth, contrast, **invert** (light parts deeper, for a backlit lithophane in translucent resin), **Fill face** or **Whole picture**, turn, zoom, space around the number and distance from the edge.
 - **Picture detail** sets the spacing of height samples (0.2 mm by default). Fine detail on many faces can take several seconds to build: once a die's last build took more than about 1.5 s, changes first show a quick version with coarser picture detail, then the full one, and the status line says roughly how long it will take. Pictures are always cut in, even on embossed dice, and are kept clear of sharp edges like everything else. Only the faces next to a deep picture are affected.
@@ -79,7 +82,7 @@ The **Graphics** page (switch at the top of the panel), in **Drawing** mode, sho
 
 ![The unfolded view: every face of a D20 laid out flat with the drawing on each](docs/images/draw-net.png)
 - The drawing stops a set distance from the numbers (0.4 mm unless you change it) and from the edges. Inside a face border, or near steep sharp edges, it is trimmed further in.
-- Nothing changes on the die until you press **Apply to Die**. The die is then engraved (or embossed) with the drawing, using the same depth and style as the numbers. The drawing stays editable on the Graphics page, and the Surface tab's **Drawing** section can adjust the spacing or remove it. Each die in a set has its own drawing.
+- Nothing changes on the die until you press **Apply to Die**. The die is then engraved (or embossed) with the drawing, using the same depth and style as the numbers. The drawing stays editable on the Graphics page, and the Surface tab's **Graphics** summary lists what's on the die with a link back to it. Each die in a set has its own drawing.
 
 ### Every common die
 D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
@@ -127,8 +130,8 @@ percentile die). In one place you can:
 A change applies on every die where that value appears, and a single face's own edits still take
 priority.
 
-**Save** downloads a `.dicemaster.json` file with all dice, face edits, glyphs, images and any
-custom font embedded. **Open** restores it anywhere. Export one die as 3MF or STL, or the whole set
+**Project › Save to File** downloads a `.dicemaster.json` file with all dice, face edits, glyphs, images and any
+custom font embedded. **Open File…** restores it anywhere. Export one die as 3MF or STL, or the whole set
 as a 3MF print plate (one part per die, laid out flat) or a ZIP of STLs.
 
 ![Whole set view and glyph table](docs/images/set-and-glyphs.png)
@@ -233,7 +236,7 @@ die to move it, or nudge it with the arrow keys (Shift for bigger steps). It alw
 ![Dragging a number](docs/images/drag-numbers.png)
 
 ### Balance check
-The **Balance** section measures each finished die's center of mass against the same die without
+The **Balance** check measures each finished die's center of mass against the same die without
 numbers. It reports the offset in µm, rates it, and names the heavy face. **Even out engraving
 volume** cuts faces with more ink (like "20") a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume. On a D20 this typically takes the offset from about 24 µm to 3 µm.
 
@@ -261,6 +264,10 @@ count against a fair die's average. A note under each die says how much luck alo
 many rolls, whether the lean would show, and roughly how many rolls it would take to notice it. **Roll Again**
 draws a fresh set of rolls.
 
+**Export PDF** (top of the Balance page) saves the report as a printable PDF, on Letter paper when lengths are
+shown in inches and A4 when in millimeters: a summary table of the set, then each die with its center-of-mass numbers and a bar for every number
+(with the earlier version's ticks when comparing, or the simulated counts when Simulated Rolls is showing).
+
 ![Comparing with an earlier version](docs/images/balance-compare.png)
 
 ### Millimeters or inches
@@ -278,12 +285,12 @@ message asks you to reload.
 ### Undo, share links and pictures
 - **Undo / redo:** ↶ ↷ buttons, or Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. Hover them to see what they'll undo or redo.
 - **History:** the ☰ button lists every change by name (for example *Depth: 0.6 → 1.2* or *D6 #1: Face 6 text*); click one to jump straight back to it. Steps after it stay in the list (grayed) until you make a new change, so you can jump forward again.
-- **Share:** copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link, and pictures go in at a lower resolution (128 px) to keep links short; save a project file to keep them sharp.
-- **Browser storage:** Output › Browser Storage shows how much of the browser's space (about 5 MB) your work uses, and removes pictures and images no die uses.
-- **Finish:** Set › Preview › Finish shows the die *Painted* (cuts filled with the number color and the surface wiped clean; picture cuts shaded by depth, as paint pools deepest in the darkest parts) or *Unpainted* (plain resin, to judge how the cuts read from shadow alone). It applies to PNG pictures too.
+- **Share:** Project › Copy Share Link copies a link that opens the whole set. It's compressed into the part of the address after `#`, so nothing is uploaded. Fonts you uploaded or installed aren't included in the link, and pictures go in at a lower resolution (128 px) to keep links short; save a project file to keep them sharp.
+- **Browser storage:** Project › Browser Storage shows how much of the browser's space (about 5 MB) your work uses, and removes pictures and images no die uses.
+- **Finish:** ⚙ Preferences › Finish shows the die *Painted* (cuts filled with the number color and the surface wiped clean; picture cuts shaded by depth, as paint pools deepest in the darkest parts) or *Unpainted* (plain resin, to judge how the cuts read from shadow alone). It applies to PNG pictures too.
 - **Color wheel:** the die, number and core colors open a color wheel with a brightness slider, a hex box, common dice colors and a link to your system's own picker.
-- **Banana for scale:** tick it under Set › Preview to lay an 18 cm banana under the dice in the Whole Set view (and in pictures of the set).
-- **Picture (PNG):** saves the die, or the whole set, without margins or selection marks. You choose 1200, 2400 or 4000 px; a transparent, preview-colored or white background; and the preview's shape, cropped to the dice, or square. Square pictures of a set arrange the dice in a grid.
+- **Banana for scale:** tick it under ⚙ Preferences to lay an 18 cm banana under the dice in the Whole Set view (and in pictures of the set).
+- **Picture (PNG):** saves the die, or the whole set, without margins or selection marks. Under Export › Options you choose 1200, 2400 or 4000 px; a transparent, preview-colored or white background; and the preview's shape, cropped to the dice, or square. Square pictures of a set arrange the dice in a grid.
 
 ![Picture export](docs/images/picture-export.png)
 

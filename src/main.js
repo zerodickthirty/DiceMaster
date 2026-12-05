@@ -8,6 +8,11 @@ import { toSTEP } from './step.js';
 import { DICE, buildDie } from './core/dice.js';
 import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues, drawingHas } from './core/build.js';
 import { RELIEF_DEFAULTS, PROJECTION_DEFAULTS, projectionOf, projectionFrame } from './core/relief.js';
+import { createUnits } from './units.js';
+import { createControls } from './controls.js';
+import { createBalancePage } from './balance.js';
+import { createPresetsPanel, mergePresets } from './presets.js';
+import { createHistory, VIEW_KEYS } from './history.js';
 import { localFontsSupported, listLocalFonts, loadLocalFont, facesFromFile } from './localfonts.js';
 import { rememberFont, savedFonts, forgetFont } from './fontstore.js';
 import { DEFAULT_TRACE, readAsDataURL, traceImage, drawPreview } from './images.js';
@@ -33,7 +38,6 @@ const BUILTIN_FONTS = [
 // edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
-const PRESETS_KEY = 'dicemaster.presets.v1'; // saved presets, shared by all projects
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
@@ -74,6 +78,11 @@ function normalize(s) {
 }
 
 let settings = freshSettings();
+const units = createUnits(() => settings.units);
+const { INCH, inches, decimalsOf, niceStep, len, lenRange, smallLen, unitText } = units;
+const {
+  MINOR, titleCase, escapeHtml, fieldLabels, noteLabel, field, keyed, scoped, num, select, seg, check, compass, openState, section, advanced, toggleHint,
+} = createControls({ units, getSearch: () => searchQuery });
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
   if (saved) settings = normalize(saved);
@@ -93,159 +102,29 @@ const save = () => {
 };
 
 // ---------------------------------------------------------------- history --
-/** A short description of what changed between two project snapshots. */
-function describeChange(a, b) {
-  if (!a) return 'Start';
-  const nameOf = (d, list) => { const same = list.filter((x) => x.type === d.type); return `${d.type.toUpperCase()}${same.length > 1 ? ` #${same.indexOf(d) + 1}` : ''}`; };
-  const ids = (s) => s.dice.map((d) => d.id);
-  const added = b.dice.filter((d) => !ids(a).includes(d.id)), removed = a.dice.filter((d) => !ids(b).includes(d.id));
-  if (added.length) return `Added ${added.map((d) => nameOf(d, b.dice)).join(', ')}`;
-  if (removed.length) return `Removed ${removed.map((d) => nameOf(d, a.dice)).join(', ')}`;
-  if (ids(a).join() !== ids(b).join()) return 'Reordered dice';
-  // Flatten to path -> value; long strings (picture data) count as one value.
-  const flat = (o, pre, out, depth = 0) => {
-    if (o && typeof o === 'object' && depth < 6) {
-      const entries = Array.isArray(o) ? o.map((v, i) => [i, v]) : Object.entries(o);
-      if (!entries.length) out[pre] = Array.isArray(o) ? '[]' : '{}';
-      for (const [k, v] of entries) flat(v, pre ? `${pre}.${k}` : String(k), out, depth + 1);
-    } else out[pre] = typeof o === 'string' && o.length > 120 ? `#${o.length}:${o.slice(0, 40)}:${o.slice(-40)}` : (o && typeof o === 'object' ? JSON.stringify(o) : o);
-    return out;
-  };
-  const strip = (s) => { const o = { ...s }; for (const k of [...VIEW_KEYS, ...DIE_KEYS, 'dice']) delete o[k]; return o; };
-  const A = flat(strip(a), '', {}), B = flat(strip(b), '', {});
-  b.dice.forEach((d, i) => { const da = a.dice.find((x) => x.id === d.id); flat(da, `@${i}`, A); flat(d, `@${i}`, B); });
-  let paths = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter((p) => A[p] !== B[p] && !/\.draft(\.|$)/.test(p));
-  // An empty group ({} / []) that gained or lost members is the same change as those members.
-  paths = paths.filter((p) => !paths.some((q) => q !== p && q.startsWith(`${p}.`)));
-  if (!paths.length) return 'Change';
-  const human = (k) => fieldLabels.get(k) || k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()).replace(/\b([A-Z])([a-z])/g, (m, x, y) => (m === k.slice(0, 2) ? m : x.toLowerCase() + y));
-  const fmt = (v) => (v === undefined || v === null ? 'none' : typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v).length > 18 ? '…' : String(v));
-  const topic = (p) => {
-    const seg = p.split('.');
-    let die = '', dieObj = null;
-    if (seg[0].startsWith('@')) { dieObj = b.dice[+seg[0].slice(1)]; die = `${nameOf(dieObj, b.dice)}: `; seg.shift(); }
-    const [k, k2, k3] = seg;
-    const faceName = (fi) => `face ${(dieObj && results.get(dieObj.id)?.faceNames?.[+fi]) ?? +fi + 1}`;
-    let t;
-    if (k === 'faceOverrides' && k2 != null) t = k3 === 'relief' ? `${faceName(k2)} picture` : k3 === 'graphic' ? `${faceName(k2)} image` : k3 && !['text'].includes(k3) ? `${faceName(k2)} ${human(k3).toLowerCase()}` : `${faceName(k2)} text`;
-    else if (k === 'projection') t = 'Projected picture';
-    else if (k === 'drawing') t = 'Drawing';
-    else if (k === 'pictures') t = 'Pictures';
-    else if (k === 'graphics') t = 'Images';
-    else if (k === 'glyphs') t = 'Glyphs';
-    else if (k === 'labels') t = 'Face labels';
-    else if (k === 'overrides' && k2) t = `${human(k2)} (this die)`;
-    else if (k === 'layout' && k2) t = human(k2);
-    else t = human(k);
-    return { t: die + t.replace(/^./, (c) => c.toUpperCase()), scalar: seg.length === 1 || (k === 'overrides' || k === 'layout') && seg.length === 2 };
-  };
-  const topics = [...new Map(paths.map((p) => { const x = topic(p); return [x.t, { ...x, p }]; })).values()];
-  const first = topics[0];
-  if (topics.length === 1 && first.scalar && paths.length === 1) return `${first.t}: ${fmt(A[first.p])} → ${fmt(B[first.p])}`;
-  if (topics.length === 2 && !topics[1].t.includes(': ')) return `${first.t}, ${topics[1].t.toLowerCase()}`;
-  return topics.length === 1 ? first.t : `${first.t} + ${topics.length - 1} more`;
+const history = createHistory({
+  DIE_KEYS, fieldLabels, escapeHtml, setStatus: (...a) => setStatus(...a),
+  results: () => results,
+  snapshot: () => { syncActive(); return JSON.stringify(settings); },
+  restore: restoreSnapshot,
+  afterRestore: () => { requestBuild(); if (drawPage?.active) drawPage.refresh(); },
+});
+/** Put an undo snapshot back, keeping the current view (colors, view mode). */
+function restoreSnapshot(snap) {
+  // Keep the current view (colors, view mode); restore everything else.
+  const view = pick(settings, VIEW_KEYS.filter((k) => k !== 'activeDie'));
+  settings = { ...normalize(snap), ...view };
+  if (!settings.dice.some((d) => d.id === settings.activeDie)) settings.activeDie = settings.dice[0].id;
+  settings.projection = null;
+  Object.assign(settings, pick(settings.dice.find((d) => d.id === settings.activeDie), DIE_KEYS));
+  selectedFace = null;
+  viewer.setOrder(settings.dice.map((d) => d.id));
+  viewer.setActive(settings.activeDie);
+  const r = results.get(settings.activeDie);
+  lastResult = r || null; lastTexts = r?.texts || []; lastContents = r?.contents || []; lastFaceNames = r?.faceNames || [];
+  buildPanel();
+  save();
 }
-let historyPop = null;
-function renderHistoryList() {
-  if (!historyPop) return;
-  historyPop.innerHTML = '';
-  const head = document.createElement('div');
-  head.className = 'history-head';
-  head.innerHTML = '<strong>History</strong><span class="muted small">Click a step to go back to it</span>';
-  historyPop.append(head);
-  const list = document.createElement('ol');
-  list.className = 'history-list';
-  const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
-  for (let i = history.stack.length - 1; i >= 0; i--) {
-    const e = history.stack[i];
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = i === history.index ? 'on' : i > history.index ? 'future' : '';
-    b.innerHTML = `<span>${escapeHtml(e.label)}</span><em>${i === history.index ? 'now' : ago(e.time)}</em>`;
-    b.onclick = () => history.jump(i);
-    li.append(b);
-    list.append(li);
-  }
-  historyPop.append(list);
-  list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
-}
-function toggleHistory(force) {
-  if (!historyPop) {
-    historyPop = document.createElement('div');
-    historyPop.className = 'history-pop';
-    historyPop.hidden = true;
-    document.querySelector('.project-bar').append(historyPop);
-    document.addEventListener('pointerdown', (e) => { if (!historyPop.hidden && !historyPop.contains(e.target) && e.target.id !== 'historyBtn') historyPop.hidden = true; });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') historyPop.hidden = true; });
-  }
-  historyPop.hidden = force != null ? !force : !historyPop.hidden;
-  if (!historyPop.hidden) { history.commit(); renderHistoryList(); }
-}
-
-// Undo/redo over whole-project snapshots. A burst of changes (a slider drag)
-// becomes one step, recorded once things settle. View-only settings and which
-// die is selected aren't edits, so they're left out of the comparison.
-const VIEW_KEYS = ['units', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'viewMode', 'activeDie'];
-const history = {
-  stack: [], index: -1, timer: 0, restoring: false, MAX: 80,
-  key(snap) { const o = JSON.parse(snap); for (const k of VIEW_KEYS) delete o[k]; return JSON.stringify(o); },
-  snapshot() { syncActive(); return JSON.stringify(settings); },
-  changed() {
-    if (this.restoring) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.commit(), 400);
-  },
-  commit() {
-    clearTimeout(this.timer);
-    const snap = this.snapshot();
-    const cur = this.stack[this.index];
-    if (cur && this.key(cur.snap) === this.key(snap)) { cur.snap = snap; return; } // view-only change
-    let label = 'Change';
-    try { label = describeChange(cur && JSON.parse(cur.snap), JSON.parse(snap)); } catch { /* keep generic */ }
-    this.stack.splice(this.index + 1);
-    this.stack.push({ snap, label, time: Date.now() });
-    if (this.stack.length > this.MAX) this.stack.shift();
-    this.index = this.stack.length - 1;
-    this.updateButtons();
-  },
-  reset(label = 'Start') { this.stack = [{ snap: this.snapshot(), label, time: Date.now() }]; this.index = 0; this.updateButtons(); },
-  canUndo() { return this.index > 0; },
-  canRedo() { return this.index < this.stack.length - 1; },
-  undo() { this.commit(); if (this.canUndo()) this.go(this.index - 1, `Undid "${this.stack[this.index].label}"`); },
-  redo() { this.commit(); if (this.canRedo()) this.go(this.index + 1, `Redid "${this.stack[this.index + 1].label}"`); },
-  jump(i) { this.commit(); if (i !== this.index && i >= 0 && i < this.stack.length) this.go(i, `Went to "${this.stack[i].label}"`); },
-  go(i, verb) {
-    this.index = i;
-    const snap = JSON.parse(this.stack[i].snap);
-    // Keep the current view (colors, view mode); restore everything else.
-    const view = pick(settings, VIEW_KEYS.filter((k) => k !== 'activeDie'));
-    this.restoring = true;
-    settings = { ...normalize(snap), ...view };
-    if (!settings.dice.some((d) => d.id === settings.activeDie)) settings.activeDie = settings.dice[0].id;
-    settings.projection = null;
-    Object.assign(settings, pick(settings.dice.find((d) => d.id === settings.activeDie), DIE_KEYS));
-    selectedFace = null;
-    viewer.setOrder(settings.dice.map((d) => d.id));
-    viewer.setActive(settings.activeDie);
-    const r = results.get(settings.activeDie);
-    lastResult = r || null; lastTexts = r?.texts || []; lastContents = r?.contents || []; lastFaceNames = r?.faceNames || [];
-    buildPanel();
-    save();
-    this.restoring = false;
-    requestBuild();
-    this.updateButtons();
-    if (drawPage?.active) drawPage.refresh();
-    setStatus('ok', `${verb} (step ${this.index} of ${this.stack.length - 1})`);
-  },
-  updateButtons() {
-    const u = document.querySelector('#undoBtn'), r = document.querySelector('#redoBtn'), h = document.querySelector('#historyBtn');
-    if (u) { u.disabled = !this.canUndo(); u.title = this.canUndo() ? `Undo "${this.stack[this.index].label}" (Ctrl+Z)` : 'Undo (Ctrl+Z)'; }
-    if (r) { r.disabled = !this.canRedo(); r.title = this.canRedo() ? `Redo "${this.stack[this.index + 1].label}" (Ctrl+Y)` : 'Redo (Ctrl+Y)'; }
-    if (h) h.disabled = this.stack.length < 2;
-    if (historyPop && !historyPop.hidden) renderHistoryList();
-  },
-};
 // Source images (for re-tracing) live apart from settings; they can be big.
 let imageSources = {};
 try { imageSources = JSON.parse(localStorage.getItem(IMAGES_KEY) || '{}') || {}; } catch { /* ignore */ }
@@ -256,6 +135,7 @@ const customFonts = [];        // {key, name, source: 'upload'|'local'|'project'
 let selectedFace = null;
 const results = new Map();     // dieId -> latest worker result
 let page = 'design';           // design | draw | balance
+let balancePage = null;        // the Balance page (created at the end, once everything it uses exists)
 let drawPage = null;           // the Draw page (created once the DOM helpers exist)
 let lastResult = null;         // active die's result
 let lastTexts = [];
@@ -337,7 +217,7 @@ function rebuild() { save(); clearTimeout(debounce); debounce = setTimeout(reque
 
 worker.onmessage = (e) => {
   const r = e.data;
-  if (r.lane === 'compare') { onCompareMessage(r); return; }
+  if (r.lane === 'compare') { balancePage?.onCompareMessage(r); return; }
   if (!r.ok) {
     doneWaiters.get(r.id)?.(false); doneWaiters.delete(r.id);
     if (r.id === reqId) setStatus('err', r.error);
@@ -386,7 +266,7 @@ worker.onmessage = (e) => {
     renderFaceChips();
     if (drawPage?.active) drawPage.refresh({ soft: true });
   }
-  renderBalance();
+  balancePage?.render();
   if (r.coarse && r.dieId === settings.activeDie) setStatus('busy', `Quick preview with coarse picture detail. Building full detail (about ${Math.max(1, Math.round(r.expectMs / 1000))} s)…`);
   else showStatus();
 };
@@ -663,28 +543,8 @@ function resetViewForProject() {
 // ------------------------------------------------------------------ dom ----
 const $ = (s, el = document) => el.querySelector(s);
 
-/**
- * Title Case for headings, labels and option buttons. Short joining words
- * stay lowercase mid-title; words that already carry capitals or digits
- * (d20, 3MF, STL) or look like file names are left as they are.
- */
-const MINOR = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'or', 'per', 'the', 'to', 'vs', 'with']);
-function titleCase(text) {
-  const words = String(text).split(' ');
-  return words.map((w, i) => {
-    const m = w.match(/^([^A-Za-z]*)([A-Za-z][\w'’-]*)(.*)$/);
-    if (!m) return w;
-    const [, pre, core, post] = m;
-    if (/[A-Z0-9]/.test(core.slice(1)) || /\d/.test(core) || /\.\w/.test(post)) return w;
-    const first = i === 0 || /[:(]$/.test(words[i - 1] || '') || pre.includes('(');
-    const last = i === words.length - 1;
-    if (!first && !last && MINOR.has(core.toLowerCase())) return pre + core.toLowerCase() + post;
-    return pre + core.charAt(0).toUpperCase() + core.slice(1) + post;
-  }).join(' ');
-}
 /** "Face 20": faces are named by the number they show by default. */
 const faceLabel = (i) => `Face ${lastFaceNames[i] ?? i + 1}`;
-const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function setStatus(kind, text) {
   const el = $('#status');
   el.className = `status ${kind}`;
@@ -752,33 +612,7 @@ document.addEventListener('keydown', (e) => {
   renderFaceEditor();
 });
 
-// Generic control builders. Each binds to obj[key] and calls onChange.
-// Control labels by setting key, so undo history can name what changed.
-const fieldLabels = new Map();
-function noteLabel(key, label) { if (label && !fieldLabels.has(key)) fieldLabels.set(key, String(label).replace(/\s*\(.*\)$/, '')); }
 // ---------------------------------------------------------------- units ----
-// Everything is stored and exported in millimeters; inches are display only.
-const INCH = 25.4;
-const inches = () => settings.units === 'in';
-const decimalsOf = (x) => { const t = String(x); return t.includes('e-') ? Number(t.split('e-')[1]) : (t.split('.')[1] || '').length; };
-/** 1, 2 or 5 times a power of ten, nearest x. */
-const niceStep = (x) => { const p = 10 ** Math.floor(Math.log10(x)); const m = x / p; return Number(((m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p).toPrecision(1)); };
-/** A length in the chosen units ("0.80 mm" / "0.031 in"); dp = decimals in mm. */
-function len(mm, dp = 2) { return inches() ? `${(mm / INCH).toFixed(dp + 1)} in` : `${mm.toFixed(dp)} mm`; }
-/** A range of lengths ("4.43–7.75 mm"). */
-function lenRange(a, b, dp = 2) { return inches() ? `${(a / INCH).toFixed(dp + 1)}–${(b / INCH).toFixed(dp + 1)} in` : `${a.toFixed(dp)}–${b.toFixed(dp)} mm`; }
-/** A tiny length (center-of-mass offsets): µm, or inches to 0.0001. */
-function smallLen(mm) {
-  if (inches()) { const v = mm / INCH; return v < 0.00005 ? 'under 0.0001 in' : `${v.toFixed(4)} in`; }
-  const um = mm * 1000; return um < 1 ? 'under 1 µm' : `${um.toFixed(0)} µm`;
-}
-/** Rewrite "0.5 mm" / "2–3 mm" inside text (hints, warnings) when showing inches. */
-function unitText(text) {
-  if (!inches() || !text) return text;
-  const conv = (n) => (Number(n) / INCH).toFixed(Math.max(2, decimalsOf(n) + 1));
-  return String(text).replace(/(\d+(?:\.\d+)?)(\s*(?:–|-|to)\s*)(\d+(?:\.\d+)?)\s?mm\b/g, (_, a, mid, b) => `${conv(a)}${mid}${conv(b)} in`)
-    .replace(/(\d+(?:\.\d+)?)\s?mm\b/g, (_, a) => `${conv(a)} in`);
-}
 function setUnits(u) {
   settings.units = u;
   save();
@@ -787,7 +621,7 @@ function setUnits(u) {
   showStatus();
   const r = results.get(settings.activeDie);
   if (r) $('#warnings').innerHTML = r.warnings.map((w) => `<li>${escapeHtml(unitText(w))}</li>`).join('');
-  renderBalance();
+  balancePage?.render();
   if (drawPage?.active) drawPage.refresh();
 }
 function renderUnitsToggle() {
@@ -797,148 +631,9 @@ function renderUnitsToggle() {
   }
 }
 
-function field(label, input, hint) {
-  hint = unitText(hint);
-  const wrap = document.createElement('label');
-  wrap.className = 'field';
-  wrap.innerHTML = `<span class="lbl">${titleCase(label)}${hint ? ` <i class="hint" role="button" tabindex="0" aria-label="Help" title="${escapeHtml(hint)}" data-hint="${escapeHtml(hint)}">?</i>` : ''}</span>`;
-  wrap.appendChild(input);
-  return wrap;
-}
-/** Tag a control with the setting it edits (used to mark per-die overrides). */
-function keyed(el, key) { el.dataset.key = key; return el; }
 
-/**
- * Binding target for "This Die" editing: reads show the die's override if it
- * has one, otherwise the shared value; writes to override-able keys go to the
- * die's overrides, anything else to the shared object.
- */
-function scoped(shared, ov, keys = null) {
-  return new Proxy({}, {
-    get: (_, k) => (k in ov ? ov[k] : shared[k]),
-    set: (_, k, v) => { if (!keys || keys.includes(k)) ov[k] = v; else shared[k] = v; return true; },
-    has: (_, k) => k in ov || k in shared,
-  });
-}
 
-function num(obj, key, { min, max, step, unit = '', onChange, id, hint, label }) {
-  noteLabel(key, label);
-  // Lengths in inches: the controls show inches, the setting stays in mm.
-  const conv = unit === 'mm' && inches();
-  const f = conv ? 1 / INCH : 1;
-  const dstep = conv ? niceStep(step * f) : step;
-  const show = (v) => (conv ? Number((v * f).toFixed(Math.max(3, decimalsOf(dstep)))) : v);
-  const box = document.createElement('div');
-  box.className = 'num';
-  const r = document.createElement('input');
-  r.type = 'range'; r.min = min * f; r.max = max * f; r.step = dstep; r.value = show(obj[key]);
-  if (id) r.id = id;
-  const n = document.createElement('input');
-  n.type = 'number'; n.min = min * f; n.step = dstep; n.value = show(obj[key]);
-  const u = document.createElement('span'); u.className = 'unit'; u.textContent = conv ? 'in' : unit;
-  const set = (v, src) => {
-    v = parseFloat(v);
-    if (!Number.isFinite(v)) return;
-    obj[key] = conv ? Number((v / f).toFixed(4)) : v;
-    if (src !== r) r.value = v;
-    if (src !== n) n.value = v;
-    onChange();
-  };
-  r.oninput = () => set(r.value, r);
-  n.onchange = () => set(n.value, n);
-  box.append(r, n, u);
-  return keyed(field(label, box, hint), key);
-}
-function select(obj, key, options, { onChange, label, hint }) {
-  noteLabel(key, label);
-  const s = document.createElement('select');
-  for (const [v, t] of options) {
-    const o = document.createElement('option');
-    o.value = v; o.textContent = t;
-    s.appendChild(o);
-  }
-  s.value = obj[key];
-  s.onchange = () => { obj[key] = s.value; onChange(); };
-  return keyed(field(label, s, hint), key);
-}
-function seg(obj, key, options, { onChange, label, hint }) {
-  noteLabel(key, label);
-  const box = document.createElement('div');
-  box.className = 'seg';
-  for (const [v, t] of options) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = titleCase(t); b.dataset.v = v;
-    if (String(obj[key]) === String(v)) b.classList.add('on');
-    b.onclick = () => {
-      obj[key] = typeof obj[key] === 'boolean' ? v === 'true' : v;
-      box.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-      onChange();
-    };
-    box.appendChild(b);
-  }
-  return keyed(field(label, box, hint), key);
-}
-function check(obj, key, { onChange, label, hint }) {
-  noteLabel(key, label);
-  const c = document.createElement('input');
-  c.type = 'checkbox'; c.checked = !!obj[key];
-  c.onchange = () => { obj[key] = c.checked; onChange(); };
-  const f = field(label, c, hint);
-  f.classList.add('check');
-  return keyed(f, key);
-}
-function compass(obj, key, { onChange, label, hint }) {
-  const grid = document.createElement('div');
-  grid.className = 'compass';
-  const cells = [
-    ['top-left', '↖'], ['top', '↑'], ['top-right', '↗'],
-    ['left', '←'], [null, '•'], ['right', '→'],
-    ['bottom-left', '↙'], ['bottom', '↓'], ['bottom-right', '↘'],
-  ];
-  for (const [v, t] of cells) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = t;
-    if (!v) { b.disabled = true; } else {
-      b.title = v;
-      if (obj[key] === v) b.classList.add('on');
-      b.onclick = () => {
-        obj[key] = v;
-        grid.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-        onChange();
-      };
-    }
-    grid.appendChild(b);
-  }
-  return keyed(field(label, grid, hint), key);
-}
-const openState = new Map();
-function section(title, open = true, intro = '') {
-  intro = unitText(intro);
-  const d = document.createElement('details');
-  const key = title.replace(/:.*$/, '');
-  d.open = openState.has(key) ? openState.get(key) : open;
-  d.addEventListener('toggle', () => { if (!searchQuery) openState.set(key, d.open); });
-  d.innerHTML = `<summary>${titleCase(title)}${intro ? ` <i class="hint" role="button" tabindex="0" aria-label="About this section" title="${escapeHtml(intro)}" data-hint="${escapeHtml(intro)}">?</i>` : ''}</summary>`;
-  const body = document.createElement('div');
-  body.className = 'body';
-  d.appendChild(body);
-  return [d, body];
-}
 
-/** Rarely needed settings, folded away under "Advanced" (remembered per place). */
-function advanced(key, ...els) {
-  const d = document.createElement('details');
-  d.className = 'adv';
-  const k = `adv:${key}`;
-  d.open = !!openState.get(k);
-  d.addEventListener('toggle', () => { if (!searchQuery) openState.set(k, d.open); });
-  d.innerHTML = '<summary>Advanced</summary>';
-  const b = document.createElement('div');
-  b.className = 'adv-body';
-  b.append(...els.filter(Boolean));
-  d.append(b);
-  return d;
-}
 
 // Tapping a "?" shows its help under the label (hovering shows it as a tooltip).
 document.addEventListener('click', (e) => {
@@ -951,18 +646,6 @@ document.addEventListener('keydown', (e) => {
   const i = e.target.closest?.('i.hint');
   if (i && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleHint(i); }
 });
-function toggleHint(i) {
-  const inSummary = !!i.closest('summary');
-  const host = inSummary ? i.closest('details').querySelector(':scope > .body') : i.closest('.field') || i.parentElement;
-  const existing = host.querySelector(':scope > .hint-pop');
-  document.querySelectorAll('.hint-pop').forEach((x) => x.remove());
-  if (existing) return;
-  if (inSummary) i.closest('details').open = true;
-  const pop = document.createElement('div');
-  pop.className = 'hint-pop';
-  pop.textContent = i.dataset.hint;
-  if (inSummary) host.prepend(pop); else i.closest('.lbl').after(pop);
-}
 
 
 /** Layout controls, reused for global layout and per-face overrides. */
@@ -1060,7 +743,7 @@ function buildPanel() {
   const [dSet, bSet] = section('Dice in this set');
   renderSet(bSet);
   const [dPre, bPre] = section('Style presets', false);
-  renderPresets(bPre, dieScope);
+  presetsPanel().renderPresets(bPre, dieScope);
 
   // -------------------------------------------------------------- Shape --
   const [dDie, bDie] = section(`Die: ${dieName(activeEntry())}`);
@@ -1267,7 +950,7 @@ function buildPanel() {
   }
   showTab(settings.panelTab);
 
-  renderBalance();
+  balancePage?.render();
   panelRefs = {
     dieScope,
     groups: [
@@ -2384,431 +2067,6 @@ function renderImages(body) {
   }
 }
 
-// -------------------------------------------------------------- balance ----
-function balanceRating(offset, size) {
-  const rel = offset / size;
-  if (rel < 0.001) return ['good', 'Excellent'];
-  if (rel < 0.003) return ['good', 'Good'];
-  if (rel < 0.01) return ['warn', 'Fair'];
-  return ['bad', 'Off-balance'];
-}
-
-// The Balance page: center of mass and number odds for every die in the set,
-// a roll simulator, and a comparison with an earlier version from History.
-let balanceSort = 'odds';  // 'odds' (most likely first) | 'number' (face order)
-let balanceView = 'odds';  // 'odds' | 'rolls'
-let rollCount = 10000;
-let rollSeq = 0;           // bumped by Roll Again
-const rollCache = new Map(); // die id -> { odds, count, seq, counts }
-const compare = { snap: null, label: '', results: new Map(), id: 0, pending: 0, error: '' };
-
-/** Per-number odds with their change from fair, or null. */
-function oddsRows(odds) {
-  if (!odds?.length) return null;
-  return odds.map((o) => ({ ...o, rel: o.p / o.fair - 1 }));
-}
-const oddsPct = (x) => `${Math.abs(100 * x) < 0.01 ? '<0.01' : Math.abs(100 * x).toFixed(2)}%`;
-const signed = (x) => `${Math.abs(x) < 1e-4 ? '' : x >= 0 ? '+' : '−'}${oddsPct(x)}`;
-const fmtInt = (n) => Math.round(n).toLocaleString('en-US');
-const extremes = (rows) => [Math.max(...rows.map((r) => r.rel)), Math.min(...rows.map((r) => r.rel))];
-const namesAt = (rows, v, strong = true) => rows.filter((r) => Math.abs(r.rel - v) < 1e-7).map((r) => (strong ? `<strong>${escapeHtml(r.name)}</strong>` : escapeHtml(r.name))).join(', ');
-
-/** "Most likely: 8 (…) · least likely: 13 (…)". */
-function oddsLine(rows) {
-  if (!rows) return '';
-  const [hi, lo] = extremes(rows);
-  if (hi - lo < 1e-4) return '<div class="odds">Every number equally likely (within 0.01%).</div>';
-  return `<div class="odds">Most likely: ${namesAt(rows, hi)} (${oddsPct(hi)} more often than fair) · least likely: ${namesAt(rows, lo)} (${oddsPct(lo)} less often)</div>`;
-}
-
-/** Sidebar version: "most likely 8 · least 13". */
-function oddsBrief(rows) {
-  const [hi, lo] = extremes(rows);
-  if (hi - lo < 1e-4) return '<div class="muted small">All numbers even</div>';
-  return `<div class="small">Most likely <strong>${namesAt(rows, hi, false)}</strong> (+${oddsPct(hi)}) · least <strong>${namesAt(rows, lo, false)}</strong> (−${oddsPct(lo)})</div>`;
-}
-
-/** A bar from the center: value v on a scale where ±span fills a side. */
-const barFill = (v, span) => `<i class="${v >= 0 ? 'up' : 'down'}" style="width:${Math.min(50, 50 * Math.abs(v) / span).toFixed(1)}%"></i>`;
-const barTick = (v, span) => `<b class="was" style="left:${(50 + Math.max(-50, Math.min(50, 50 * v / span))).toFixed(1)}%"></b>`;
-
-/** Bar chart of every number (with the earlier version's value as a tick). */
-function oddsBars(rows, span, was) {
-  const list = balanceSort === 'odds' ? [...rows].sort((a, b) => b.rel - a.rel) : rows;
-  const prev = was ? new Map(was.map((r) => [r.name, r])) : null;
-  return `<ul class="odds-bars${list.length > 24 ? ' many' : ''}">${list.map((r) => {
-    const w = prev?.get(r.name);
-    const tip = `${r.name}: ${(100 * r.p).toFixed(3)}% (fair ${(100 * r.fair).toFixed(3)}%)${w ? `; before ${(100 * w.p).toFixed(3)}%` : ''}`;
-    return `<li title="${escapeHtml(tip)}"><span class="on">${escapeHtml(r.name)}</span><span class="bar">${barFill(r.rel, span)}${w ? barTick(w.rel, span) : ''}</span><span class="rel">${signed(r.rel)}</span><span class="muted">${(100 * r.p).toFixed(3)}%</span></li>`;
-  }).join('')}</ul>`;
-}
-
-/** Simulated roll counts for one die (cached until its odds or the count change). */
-function rollsFor(id, rows) {
-  const c = rollCache.get(id);
-  if (c && c.odds === rows.src && c.count === rollCount && c.seq === rollSeq) return c.counts;
-  const cum = []; let t = 0;
-  for (const r of rows) { t += r.p; cum.push(t); }
-  const counts = new Array(rows.length).fill(0);
-  for (let i = 0; i < rollCount; i++) {
-    const u = Math.random() * t;
-    let lo = 0, hi = cum.length - 1;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < u) lo = m + 1; else hi = m; }
-    counts[lo]++;
-  }
-  rollCache.set(id, { odds: rows.src, count: rollCount, seq: rollSeq, counts });
-  return counts;
-}
-
-/** Simulated counts for one die, each count's departure from fair, and a plain-words verdict. */
-function rollsData(id, rows) {
-  const counts = rollsFor(id, rows);
-  const n = rollCount;
-  const dev = rows.map((r, i) => counts[i] / (n * r.fair) - 1);
-  const span = Math.max(1e-4, ...dev.map(Math.abs));
-  const [hi] = extremes(rows);
-  const top = rows.find((r) => Math.abs(r.rel - hi) < 1e-7) || rows[0];
-  // Luck: the spread of one number's count, as a share of what's expected.
-  const luck = Math.sqrt((1 - top.fair) / (n * top.fair));
-  const needed = hi > 1e-6 ? 4 * (1 - top.fair) / (top.fair * hi * hi) : Infinity;
-  const extra = n * top.fair * hi;
-  const verdict = hi < 1e-5
-    ? 'This die is as good as fair: any pattern below is luck.'
-    : `${needed > n
-      ? `At ${fmtInt(n)} rolls, luck alone moves each count by about ±${oddsPct(luck)}, more than this die's biggest lean (${oddsPct(hi)} on ${top.name}), so this would look like a fair die.`
-      : `At ${fmtInt(n)} rolls the lean (${oddsPct(hi)} on ${top.name}) is bigger than luck (about ±${oddsPct(luck)}), so it would start to show.`} You'd need roughly ${needed > 1e9 ? 'billions of' : fmtInt(Number(needed.toPrecision(2)))} rolls to notice it. Over ${fmtInt(n)} rolls, ${top.name} comes up about ${extra < 1 ? extra.toFixed(1) : fmtInt(extra)} more time${extra >= 1 && fmtInt(extra) === '1' ? '' : 's'} than on a fair die.`;
-  const list = rows.map((r, i) => ({ r, i, d: dev[i], count: counts[i], diff: counts[i] - n * r.fair }));
-  if (balanceSort === 'odds') list.sort((a, b) => b.d - a.d);
-  return { list, span, verdict };
-}
-
-/** Rolls view for one die: counts against a fair die's, and whether luck hides the lean. */
-function rollsCard(id, rows) {
-  const { list, span, verdict } = rollsData(id, rows);
-  const n = rollCount;
-  return `<p class="rolls-verdict">${escapeHtml(verdict)}</p><ul class="odds-bars rolls${list.length > 24 ? ' many' : ''}">${list.map(({ r, d, count, diff }) => `<li title="${escapeHtml(r.name)}: ${fmtInt(count)} rolls (a fair die averages ${fmtInt(n * r.fair)})"><span class="on">${escapeHtml(r.name)}</span><span class="bar">${barFill(d, span)}</span><span class="rel">${fmtInt(count)}</span><span class="muted">${diff >= 0 ? '+' : '−'}${fmtInt(Math.abs(diff))}</span></li>`).join('')}</ul>`;
-}
-
-function balanceOf(d, res = results) {
-  const b = res.get(d.id)?.stats?.balance;
-  if (!b) return null;
-  const size = res === results && d.id === settings.activeDie ? settings.size : d.size;
-  const [cls, word] = balanceRating(b.offset, size);
-  const rows = oddsRows(b.odds);
-  if (rows) rows.src = b.odds;
-  return { b, size, cls, word, rows };
-}
-
-function balanceSummary(x, was) {
-  const { b, size } = x;
-  const um = b.offset * 1000;
-  const lean = b.leanFace && um >= 1 ? `, heavy toward face ${escapeHtml(b.leanFace)}` : '';
-  const depths = b.depths ? `<div class="muted">Depths ${lenRange(b.depths.min, b.depths.max)}${b.depths.clamped ? ` (${b.depths.clamped} face${b.depths.clamped > 1 ? 's' : ''} at the limit)` : ''}</div>` : '';
-  let before = '';
-  if (was) {
-    const change = was.b.offset > 1e-9 ? b.offset / was.b.offset - 1 : 0;
-    const word = Math.abs(change) < 0.02 ? 'about the same' : change < 0 ? `${Math.round(-100 * change)}% closer to center` : `${Math.round(100 * change)}% further off center`;
-    before = `<div class="was-line"><span class="badge ${was.cls}">${was.word}</span> before: ${smallLen(was.b.offset)} (${(100 * was.b.offset / was.size).toFixed(2)}%) → now ${word}</div>`;
-  }
-  return `<div>Center of mass ${smallLen(b.offset)} off center (${(100 * b.offset / size).toFixed(2)}% of size)${lean}</div>${depths}${before}`;
-}
-
-// ---- comparing with an earlier version ----
-function requestCompare(entry) {
-  compare.results = new Map();
-  compare.error = '';
-  if (!entry) { compare.snap = null; compare.label = ''; compare.pending = 0; renderBalance(); return; }
-  compare.snap = entry.snap;
-  compare.label = entry.label;
-  const snap = normalize(JSON.parse(entry.snap));
-  const fontOf = (d) => d.overrides?.fontKey || snap.fontKey;
-  const keys = [...new Set(snap.dice.map(fontOf))];
-  const missing = keys.filter((k) => !fontBuffers.has(k));
-  if (missing.length) {
-    compare.pending = snap.dice.length;
-    renderBalance();
-    Promise.all(missing.map((k) => loadFont(k).catch(() => null))).then(() => {
-      if (compare.snap !== entry.snap) return;
-      if (keys.every((k) => fontBuffers.has(k))) requestCompare(entry);
-      else { compare.error = 'That version uses a font that isn\'t available in this browser.'; compare.pending = 0; renderBalance(); }
-    });
-    return;
-  }
-  const id = ++compare.id;
-  compare.pending = snap.dice.length;
-  compare.dice = snap.dice;
-  const jobs = snap.dice.map((d) => ({ dieId: d.id, fontKey: fontOf(d), settings: dieSettings(d, snap) }));
-  const msg = { id, lane: 'compare', jobs, fontBuffers: {}, matchSet: snap.matchSet };
-  for (const k of keys) if (!sentFonts.has(k)) { msg.fontBuffers[k] = fontBuffers.get(k).slice(0); sentFonts.add(k); }
-  worker.postMessage(msg);
-  renderBalance();
-}
-function onCompareMessage(r) {
-  if (r.id !== compare.id) return;
-  if (!r.ok) { compare.error = r.error; compare.pending = 0; renderBalance(); return; }
-  if (r.kind === 'done') { compare.pending = 0; renderBalance(); return; }
-  if (r.coarse) return;
-  compare.results.set(r.dieId, { stats: r.stats });
-  compare.pending = Math.max(0, compare.pending - 1);
-  renderBalance();
-}
-/** History steps to compare with (newest first), not counting the current one. */
-function compareChoices() {
-  const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return history.stack.map((h, i) => ({ h, i })).filter(({ i }) => i !== history.index).reverse()
-    .map(({ h, i }) => ({ h, text: `Step ${i}: ${h.label} (${fmt(h.time)})` }));
-}
-
-const htmlText = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent.trim(); };
-const BALANCE_NOTE = 'Under 0.1% of the die\'s size is far smaller than the effect of print layer lines or resin shrinkage. Number odds use the usual model for weighted dice: a die settles on a face in proportion to how much of the view from its center of mass that face fills, and the roll is the face on top (on a D4, the face that is down). Unnumbered faces count as rerolls. Real rolls also depend on the table, the throw and edge wear. Rolls are simulated from these odds.';
-
-/** Everything the PDF shows, from the same numbers as the page. */
-function balanceReportData() {
-  const prevDice = compare.snap ? (compare.dice || []) : [];
-  const all = settings.dice.map((d) => {
-    const old = prevDice.find((p) => p.id === d.id);
-    return { d, x: balanceOf(d), was: old ? balanceOf(old, compare.results) : null };
-  });
-  const span = Math.max(1e-4, ...all.flatMap((a) => [...(a.x?.rows || []), ...(a.was?.rows || [])].map((r) => Math.abs(r.rel))));
-  const rolls = balanceView === 'rolls';
-  const brief = (rows, which) => {
-    if (!rows) return '—';
-    const [hi, lo] = extremes(rows);
-    if (hi - lo < 1e-4) return 'all even';
-    const v = which === 'hi' ? hi : lo;
-    return `${namesAt(rows, v, false)} (${which === 'hi' ? '+' : '−'}${oddsPct(v)})`;
-  };
-  return {
-    title: 'Balance Report',
-    project: settings.projectName || 'Dice set',
-    date: new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
-    paper: inches() ? 'letter' : 'a4',
-    compareLabel: compare.snap ? `Compared with: ${compare.label}` : '',
-    rollsLabel: rolls ? `${fmtInt(rollCount)} simulated rolls per die` : '',
-    span,
-    note: BALANCE_NOTE,
-    summary: all.map(({ d, x }) => ({
-      name: dieName(d), word: x?.word, cls: x?.cls,
-      off: x ? `${smallLen(x.b.offset)} (${(100 * x.b.offset / x.size).toFixed(2)}%)` : 'not built',
-      most: brief(x?.rows, 'hi'), least: brief(x?.rows, 'lo'),
-    })),
-    dice: all.filter((a) => a.x).map(({ d, x, was }) => {
-      const lines = [...new DOMParser().parseFromString(balanceSummary(x, was), 'text/html').body.children].map((el) => el.textContent.trim());
-      const out = { name: dieName(d), word: x.word, cls: x.cls, lines, odds: htmlText(oddsLine(x.rows)), rows: [] };
-      if (!x.rows) return out;
-      if (rolls) {
-        const rd = rollsData(d.id, x.rows);
-        out.verdict = rd.verdict;
-        out.span = rd.span;
-        out.rows = rd.list.map(({ r, d: dev, count, diff }) => ({ name: r.name, dev, count, countText: fmtInt(count), diffText: `${diff >= 0 ? '+' : '−'}${fmtInt(Math.abs(diff))}` }));
-      } else {
-        const prev = was?.rows ? new Map(was.rows.map((r) => [r.name, r.rel])) : null;
-        const list = balanceSort === 'odds' ? [...x.rows].sort((a, b) => b.rel - a.rel) : x.rows;
-        out.rows = list.map((r) => ({ name: r.name, rel: r.rel, was: prev?.get(r.name), relText: signed(r.rel), pText: `${(100 * r.p).toFixed(3)}%` }));
-      }
-      return out;
-    }),
-  };
-}
-
-async function exportBalancePdf() {
-  const pending = settings.dice.filter((d) => !results.get(d.id)?.stats?.balance).length;
-  if (pending || compare.pending) { setStatus('warn', 'Wait for the builds to finish, then export the PDF.'); return; }
-  setStatus('busy', 'Making the PDF…');
-  try {
-    const { balancePdf } = await import('./balancepdf.js');
-    const blob = balancePdf(balanceReportData());
-    download(blob, `${slug(settings.projectName || 'dice')}-balance.pdf`);
-    setStatus('ok', 'Balance report saved as a PDF.');
-  } catch (err) {
-    setStatus('err', `Couldn't make the PDF: ${err.message || err}`);
-  }
-}
-
-function renderBalance() {
-  if (page !== 'balance') return;
-  const panel = document.getElementById('balancePanel');
-  const stage = document.getElementById('balanceStage');
-  const dice = settings.dice;
-  const comparing = !!compare.snap;
-  const prevDice = comparing ? (compare.dice || []) : [];
-  const all = dice.map((d) => {
-    const old = prevDice.find((p) => p.id === d.id);
-    return { d, x: balanceOf(d), was: old ? balanceOf(old, compare.results) : null, inOld: !!old };
-  });
-  const ready = all.filter((a) => a.x);
-  // One scale for every chart, so the dice can be compared at a glance.
-  const span = Math.max(1e-4, ...all.flatMap((a) => [...(a.x?.rows || []), ...(a.was?.rows || [])].map((r) => Math.abs(r.rel))));
-  const pending = dice.length - ready.length;
-
-  // Sidebar: the set at a glance, and the balancing option.
-  panel.innerHTML = `<div class="balance-intro">
-      <p>Each die's center of mass, measured on the finished mesh against the same die without numbers (solid material), and how that changes which numbers come up.</p>
-      <ul class="balance-list">${all.map(({ d, x, was }) => `<li><button type="button" class="link bal-jump" data-die="${escapeHtml(d.id)}">${escapeHtml(dieName(d))}</button> ${x
-        ? `<span class="badge ${x.cls}">${x.word}</span> <span class="muted">${was ? `${(100 * was.b.offset / was.size).toFixed(2)}% → ` : ''}${(100 * x.b.offset / x.size).toFixed(2)}%</span>${x.rows ? oddsBrief(x.rows) : ''}`
-        : '<span class="muted">building…</span>'}</li>`).join('')}</ul>
-    </div>`;
-  const opts = document.createElement('div');
-  opts.className = 'balance-intro';
-  opts.append(check(settings, 'balance', {
-    label: 'Even out engraving volume (all dice)', onChange: () => { syncActive(); buildPanel(); rebuild(); },
-    hint: 'Faces with more ink (like "20") are cut a little shallower and faces with less (like "1") a little deeper, so every face removes about the same volume and the center of mass stays in the middle. Depth varies between half and one and a half times the set depth. Not used with V-grooves. Dice with their own setting for this (in Surface › Balance, for one die) keep it.',
-  }));
-  const note = document.createElement('p');
-  note.className = 'muted small';
-  note.textContent = BALANCE_NOTE;
-  opts.append(note);
-  panel.append(opts);
-  for (const b of panel.querySelectorAll('.bal-jump')) b.onclick = () => stage.querySelector(`[data-card="${CSS.escape(b.dataset.die)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-  // Stage: one card per die, with every number.
-  const choices = compareChoices();
-  const seg = (attr, cur, items) => `<div class="seg balance-seg" role="group">${items.map(([v, t]) => `<button type="button" data-${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-  const status = pending ? `Building ${pending} ${pending > 1 ? 'dice' : 'die'}…`
-    : balanceView === 'odds' ? `Bars share one scale: full width is ${oddsPct(span)} from fair.${comparing ? ' Ticks mark the earlier version.' : ''}`
-      : `${fmtInt(rollCount)} simulated rolls of each die. Bars show each count against a fair die's average.`;
-  const cmpStatus = compare.error ? `<span class="err small">${escapeHtml(compare.error)}</span>` : comparing && compare.pending ? '<span class="muted small">Building the earlier version…</span>' : '';
-  const scroll = stage.querySelector('.balance-grid')?.scrollTop || 0;
-  stage.innerHTML = `<div class="balance-head">
-      <h2>Balance: ${dice.length === 1 ? escapeHtml(dieName(dice[0])) : `whole set (${dice.length} dice)`}</h2>
-      ${seg('view', balanceView, [['odds', 'Odds'], ['rolls', 'Simulated Rolls']])}
-      ${balanceView === 'rolls' ? `<select class="roll-count" aria-label="Rolls per die">${[1000, 10000, 100000, 1000000].map((n) => `<option value="${n}"${n === rollCount ? ' selected' : ''}>${fmtInt(n)} rolls</option>`).join('')}</select><button type="button" class="roll-again">Roll Again</button>` : ''}
-      ${seg('sort', balanceSort, [['odds', 'Most Likely First'], ['number', 'Face Order']])}
-      <button type="button" class="pdf-btn" title="Save this report (every die, as shown: odds or simulated rolls, with any comparison) as a PDF">Export PDF</button>
-      <div class="balance-sub"><span class="muted small">${status}</span>
-        <label class="compare-pick small">Compare with <select class="compare-with"${choices.length ? '' : ' disabled'}><option value="">${choices.length ? 'Nothing' : 'No earlier versions yet'}</option>${choices.map((c, k) => `<option value="${k}"${c.h.snap === compare.snap ? ' selected' : ''}>${escapeHtml(c.text)}</option>`).join('')}</select></label>${cmpStatus}</div>
-    </div>
-    <div class="balance-grid">${all.map(({ d, x, was, inOld }) => `<section class="balance-card" data-card="${escapeHtml(d.id)}">
-      <h3>${escapeHtml(dieName(d))} ${x ? `<span class="badge ${x.cls}">${x.word}</span>` : ''}</h3>
-      ${!x ? '<p class="muted">Building…</p>'
-        : `${balanceSummary(x, was)}${comparing && !inOld ? '<div class="was-line muted">Not in the earlier version.</div>' : ''}${oddsLine(x.rows)}${x.rows ? (balanceView === 'rolls' ? rollsCard(d.id, x.rows) : oddsBars(x.rows, span, was?.rows)) : ''}`}
-    </section>`).join('')}</div>`;
-  stage.querySelector('.balance-grid').scrollTop = scroll;
-  for (const b of stage.querySelectorAll('[data-sort]')) b.onclick = () => { balanceSort = b.dataset.sort; renderBalance(); };
-  for (const b of stage.querySelectorAll('[data-view]')) b.onclick = () => { balanceView = b.dataset.view; renderBalance(); };
-  const rc = stage.querySelector('.roll-count');
-  if (rc) rc.onchange = () => { rollCount = Number(rc.value); renderBalance(); };
-  const again = stage.querySelector('.roll-again');
-  if (again) again.onclick = () => { rollSeq++; renderBalance(); };
-  stage.querySelector('.pdf-btn').onclick = exportBalancePdf;
-  const cw = stage.querySelector('.compare-with');
-  cw.onchange = () => requestCompare(cw.value === '' ? null : choices[Number(cw.value)].h);
-}
-
-// -------------------------------------------------------------- presets ----
-// A preset is a named "look": font, engraving, edges and placement, but not
-// the dice themselves (type, size, numbers). Presets you save are kept in the
-// browser for every project, and inside each project file that uses them.
-const PRESET_LAYOUT_KEYS = ['mode', 'margin', 'sizeMode', 'size', 'fill', 'uniform', 'centerOn'];
-const BUILTIN_PRESETS = [
-  { name: 'Classic', note: 'Rounded edges, crisp engraving', values: { fontKey: 'roboto-condensed', edges: 'rounded' } },
-  { name: 'Sharp & Clean', note: 'Knife edges, tapered engraving', values: { fontKey: 'oswald', edges: 'sharp', depth: 0.8, draftAngle: 8 }, layout: { margin: 1 } },
-  { name: 'Chiseled', note: 'V-grooves, beveled edges, serif', values: { fontKey: 'cinzel', engraveStyle: 'vgroove', vAngle: 30, depth: 0.8, edges: 'chamfer', chamfer: 0.6 } },
-  { name: 'Raised', note: 'Embossed numbers, soft edges', values: { style: 'emboss', depth: 0.5, draftAngle: 10, edges: 'rounded', rounding: 1.2 } },
-  { name: 'Framed', note: 'Border on every face, beveled', values: { fontKey: 'bebas', border: 'line', edges: 'chamfer', chamfer: 0.5 } },
-  { name: 'Sci-Fi Outline', note: 'Hollow numbers, double border', values: { fontKey: 'orbitron', engraveStyle: 'outline', outlineWidth: 0.4, border: 'double', edges: 'sharp' } },
-].map((p) => ({ ...p, builtin: true }));
-
-function loadPresetLibrary() {
-  try { return JSON.parse(localStorage.getItem(PRESETS_KEY) || '[]') || []; } catch { return []; }
-}
-function savePresetLibrary(list) {
-  try { localStorage.setItem(PRESETS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
-}
-/** The project's presets plus the browser library, by name (project wins). */
-function mergePresets(list) {
-  const out = Array.isArray(list) ? list.filter((p) => p?.name && p.values) : [];
-  for (const p of loadPresetLibrary()) if (!out.some((q) => q.name === p.name)) out.push(p);
-  return out;
-}
-/** Every override-able value of a preset, defaults filled in. */
-function presetValues(p) {
-  const base = { ...pick(DEFAULT_SETTINGS, OVERRIDABLE), fontKey: 'roboto-condensed' };
-  return { values: { ...base, ...p.values }, layout: { ...pick(DEFAULT_LAYOUT, PRESET_LAYOUT_KEYS), ...(p.layout || {}) } };
-}
-const fontUsable = (key) => BUILTIN_FONTS.some((f) => f.key === key) || fontBuffers.has(key) || key.startsWith('local:');
-
-function presetMatches(p, S, LAY) {
-  const { values, layout } = presetValues(p);
-  return Object.entries(values).every(([k, v]) => JSON.stringify(S[k]) === JSON.stringify(v))
-    && Object.entries(layout).every(([k, v]) => JSON.stringify(LAY[k]) === JSON.stringify(v));
-}
-
-async function applyPreset(p, dieScope) {
-  const { values, layout } = presetValues(p);
-  const S = dieScope ? scoped(settings, settings.overrides, OVERRIDABLE) : settings;
-  const LAY = dieScope ? scoped(settings.layout, settings.overrides.layout ||= {}) : settings.layout;
-  let note = '';
-  if (!fontUsable(values.fontKey)) {
-    note = ` (its font "${p.fontName || values.fontKey}" isn't available here, so the current font is kept)`;
-    delete values.fontKey;
-  }
-  Object.assign(S, values);
-  for (const [k, v] of Object.entries(layout)) LAY[k] = v;
-  if (values.fontKey) await loadFont(values.fontKey);
-  buildPanel(); rebuild();
-  setStatus('ok', `Applied "${p.name}" to ${dieScope ? dieName(activeEntry()) : 'the whole set'}${note}`);
-}
-
-function saveCurrentAsPreset(dieScope) {
-  const name = (prompt('Name for this preset:', '') || '').trim();
-  if (!name) return;
-  const S = dieScope ? scoped(settings, settings.overrides, OVERRIDABLE) : settings;
-  const LAY = dieScope ? scoped(settings.layout, settings.overrides.layout || {}) : settings.layout;
-  const values = Object.fromEntries(OVERRIDABLE.map((k) => [k, structuredClone(S[k])]));
-  const layout = Object.fromEntries(PRESET_LAYOUT_KEYS.map((k) => [k, LAY[k]]));
-  const fontName = [...BUILTIN_FONTS, ...customFonts].find((f) => f.key === values.fontKey)?.name;
-  const preset = { name, values, layout, fontName };
-  if (BUILTIN_PRESETS.some((b) => b.name === name)) { alert(`"${name}" is a built-in preset; pick another name.`); return; }
-  const replace = settings.presets.some((q) => q.name === name);
-  if (replace && !confirm(`Replace your preset "${name}"?`)) return;
-  settings.presets = [...settings.presets.filter((q) => q.name !== name), preset];
-  savePresetLibrary([...loadPresetLibrary().filter((q) => q.name !== name), preset]);
-  save(); buildPanel();
-  setStatus('ok', `Saved preset "${name}"`);
-}
-
-function deletePreset(name) {
-  if (!confirm(`Delete the preset "${name}"? (Dice already using its settings keep them.)`)) return;
-  settings.presets = settings.presets.filter((q) => q.name !== name);
-  savePresetLibrary(loadPresetLibrary().filter((q) => q.name !== name));
-  save(); buildPanel();
-}
-
-function renderPresets(body, dieScope) {
-  const S = dieScope ? scoped(settings, settings.overrides, OVERRIDABLE) : settings;
-  const LAY = dieScope ? scoped(settings.layout, settings.overrides.layout || {}) : settings.layout;
-  const p = document.createElement('p');
-  p.className = 'muted small';
-  p.textContent = `Apply a complete look (font, engraving, edges, placement) to ${dieScope ? `${dieName(activeEntry())} only` : 'the whole set'}. Numbers, sizes and die shapes are left alone; Undo reverts.`;
-  body.append(p);
-  const grid = document.createElement('div');
-  grid.className = 'preset-grid';
-  for (const pr of [...BUILTIN_PRESETS, ...settings.presets]) {
-    const card = document.createElement('div');
-    card.className = `preset${presetMatches(pr, S, LAY) ? ' on' : ''}`;
-    const b = document.createElement('button');
-    b.type = 'button';
-    const font = [...BUILTIN_FONTS, ...customFonts].find((f) => f.key === presetValues(pr).values.fontKey)?.name || pr.fontName || '';
-    b.innerHTML = `<strong>${escapeHtml(pr.name)}</strong><span>${escapeHtml(pr.note || font)}</span>`;
-    b.onclick = () => applyPreset(pr, dieScope);
-    card.append(b);
-    if (!pr.builtin) {
-      const x = document.createElement('button');
-      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.title = `Delete ${pr.name}`;
-      x.onclick = () => deletePreset(pr.name);
-      card.append(x);
-    }
-    grid.append(card);
-  }
-  body.append(grid);
-  const add = document.createElement('button');
-  add.type = 'button'; add.className = 'link';
-  add.textContent = 'Save Current Look as a Preset…';
-  add.onclick = () => saveCurrentAsPreset(dieScope);
-  body.append(add);
-}
-
 // ---------------------------------------------------------------- fonts ----
 async function loadFont(key) {
   if (fontBuffers.has(key)) return;
@@ -3112,7 +2370,7 @@ function setPage(next) {
   if (draw) { selectFace(null); drawPage.show(); } else drawPage.hide();
   if (page === 'balance') {
     selectFace(null);
-    renderBalance();
+    balancePage?.render();
     if (prev !== 'balance') requestBuild({ all: true }); // the whole set (unchanged dice come from cache)
   }
   window.scrollTo(0, 0);
@@ -3196,7 +2454,7 @@ renderUnitsToggle();
 $('#projectName').oninput = (e) => { settings.projectName = e.target.value; save(); };
 $('#undoBtn').onclick = () => history.undo();
 $('#redoBtn').onclick = () => history.redo();
-$('#historyBtn').onclick = () => toggleHistory();
+$('#historyBtn').onclick = () => history.toggle();
 document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -3315,3 +2573,19 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 window.addEventListener('offline', () => setStatus('ok', 'You\'re offline. Everything still works: designs, builds and exports all run in this browser.'));
+
+balancePage = createBalancePage({
+  get settings() { return settings; },
+  get page() { return page; },
+  results, history, worker, fontBuffers, sentFonts, buildPanel, rebuild, syncActive, dieName, dieSettings, normalize, loadFont, download, slug, setStatus, escapeHtml, check, inches, lenRange, smallLen,
+});
+
+/** Style Presets section, made on first use (the panel can be built early in startup). */
+let presetsInstance = null;
+function presetsPanel() {
+  presetsInstance ||= createPresetsPanel({
+  get settings() { return settings; },
+  DEFAULT_SETTINGS, DEFAULT_LAYOUT, OVERRIDABLE, BUILTIN_FONTS, customFonts, fontBuffers, pick, activeEntry, buildPanel, rebuild, save, loadFont, setStatus, dieName, escapeHtml, scoped,
+  });
+  return presetsInstance;
+}
