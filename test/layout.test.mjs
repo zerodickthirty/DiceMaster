@@ -163,24 +163,36 @@ test('upright marker: every number when asked; the dot is the font\'s own period
   assert.ok(Math.abs(w(extra) - w(pp)) < 1e-9 && Math.abs(h(extra) - h(pp)) < 1e-9, 'same size as the period');
   assert.ok(Math.abs(Math.min(...extra.map((p) => p[1])) - Math.min(...pp.map((p) => p[1]))) < 1e-9, 'on the baseline like the period');
   assert.ok(Math.min(...extra.map((p) => p[0])) > plain.bbox.maxX, 'after the number');
+  // Dot Size: the period's shape, sized from the stroke of "1" (same proportions, on the baseline, after the number).
+  const one = buildLabel(font, '1', {}).parts.flat();
+  const xsAt = []; for (const r of one) for (let i = 0; i < r.length; i++) { const [p, q] = [r[i], r[(i + 1) % r.length]]; if ((p[1] <= 0.5) !== (q[1] <= 0.5)) xsAt.push(p[0] + ((0.5 - p[1]) / (q[1] - p[1])) * (q[0] - p[0])); }
+  xsAt.sort((p, q) => p - q);
+  let stem = 0; for (let i = 0; i + 1 < xsAt.length; i += 2) stem = Math.max(stem, xsAt[i + 1] - xsAt[i]);
+  for (const k of [1, 1.25, 2]) {
+    const big = buildLabel(font, '6', { mark: 'dot', dotScale: k }).parts.at(-1).flat();
+    assert.ok(Math.abs(w(big) - k * stem) < 1e-6, `${k}× stroke wide (${w(big)} vs ${k * stem})`);
+    assert.ok(Math.abs(w(big) / h(big) - w(pp) / h(pp)) < 1e-6, 'keeps the period\'s shape');
+    assert.ok(Math.abs(Math.min(...big.map((p) => p[1])) - Math.min(...pp.map((p) => p[1]))) < 1e-9, 'on the baseline');
+    assert.ok(Math.min(...big.map((p) => p[0])) > plain.bbox.maxX, 'after the number');
+  }
 });
 
-test('upright marker never moves the number, and stays inside the margin', () => {
-  for (const layout of [{ mode: 'center', sizeMode: 'fit' }, { mode: 'box', sizeMode: 'fit' }, { mode: 'justify', sizeMode: 'fit' }, { mode: 'box', sizeMode: 'fit', fill: 0.8 }, { mode: 'center', sizeMode: 'fixed', size: 6 }]) {
+test('upright marker: number untouched when there\'s room; otherwise it slides over, and the mark stays inside the margin', () => {
+  for (const layout of [{ mode: 'center', sizeMode: 'fit' }, { mode: 'box', sizeMode: 'fit' }, { mode: 'justify', sizeMode: 'fit' }, { mode: 'box', sizeMode: 'fit', fill: 0.6 }, { mode: 'center', sizeMode: 'fixed', size: 5 }]) {
     const tag = JSON.stringify(layout);
     const at = (orientationMark) => planLabels(settingsFor('d20', layout, { orientationMark }), font).items.find((it) => it.inst.text === '6');
     const center = (it) => [it.pos[0] + it.analysis.c[0] * it.scale, it.pos[1] + it.analysis.c[1] * it.scale];
     const none = at('none');
     for (const m of [at('dot'), at('underline')]) {
-      const [a, b] = [center(m), center(none)];
-      assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6, `${tag} ${m.opts.mark}: number stays centered in the same place`);
       assert.ok(m.scale <= none.scale + 1e-9, `${tag}: never larger`);
-      // With room to spare (fixed size, or fill < 1) the number is exactly the same.
-      if (layout.sizeMode === 'fixed' || (layout.fill < 1 && m.opts.mark === 'dot')) assert.ok(Math.abs(m.scale - none.scale) < 1e-9, `${tag} ${m.opts.mark}: same size when there's room`);
-      // Number and mark both inside the margin.
+      // With room to spare the number is exactly the same: same size, same place.
+      if (layout.sizeMode === 'fixed' || layout.fill < 1) {
+        const [a, b] = [center(m), center(none)];
+        assert.ok(Math.abs(m.scale - none.scale) < 1e-9 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6, `${tag} ${m.opts.mark}: untouched when there's room`);
+      }
       const pts = [...m.label.hull, ...m.label.markHull].map(([x, y]) => [m.pos[0] + x * m.scale, m.pos[1] + y * m.scale]);
       const v = maxViolation(m.analysis.region, pts);
-      assert.ok(v < 1e-5, `${tag} ${m.opts.mark}: inside the margin (pokes out ${v} mm; scale ${m.scale} vs ${none.scale})`);
+      assert.ok(v < 1e-5, `${tag} ${m.opts.mark}: inside the margin (pokes out ${v} mm)`);
       assert.ok(m.label.parts.length > none.label.parts.length, 'the mark is still cut');
     }
   }

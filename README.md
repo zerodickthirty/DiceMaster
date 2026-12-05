@@ -175,7 +175,7 @@ digits come out bigger than double digits. Fixed heights only shrink when they'd
 - Font kerning.
 - Centering on the visible ink or on the cap height.
 - Stroke-weight adjustment.
-- **Upright marker** (Numbers › Font & Text, for the whole set): an underline or a dot showing which way is up, on just the 6/9-style numbers or on **Every Number**. The dot is the font's own period, so it matches the lettering (round in one font, square in another), and the underline takes the font's underline thickness.
+- **Upright marker** (Numbers › Font & Text, for the whole set): an underline or a dot showing which way is up, on just the 6/9-style numbers or on **Every Number**. The dot has the shape of the font's own period (round in one font, square in another) and is sized from the numbers' stroke weight, so it looks right even in fonts with a tiny period; **Dot Size** sets it (1.25× the stroke width by default). The underline takes the font's underline thickness.
 - Five bundled fonts, plus your own:
   - **Upload or drag in a font file** (.ttf, .otf, .woff, or a .ttc/.otc collection, where you pick the face). Works in every browser, including Firefox. Uploaded fonts are **remembered in the browser**, so they stay in the font list on later visits. You can remove them under "fonts saved in this browser".
   - **Fonts installed on your computer** can be listed directly in Chrome and Edge on desktop, after you grant permission. Firefox and Safari don't offer this browser feature for privacy reasons, so use upload there.
@@ -346,7 +346,7 @@ corner cell, so labels can't collide.
 - Letter spacing is added between glyph advances, after kerning, and measured in cap heights. It scales with the characters.
 - Font kerning pairs are applied (toggleable).
 - Centering uses the visible ink, or the cap-height box if you want consistent baselines.
-- Upright markers (underline or dot) go on any label that reads as another label when upside down, or on every label with **Every Number** (faces carrying several numbers, like D4 corners, stay unmarked). The dot is the font's period glyph set on the baseline; fonts without a usable period get a round dot. The mark never moves the number: the number is sized and placed as if it had none, and only if the mark then wouldn't fit inside the margin does the number shrink, about its own center, to make room.
+- Upright markers (underline or dot) go on any label that reads as another label when upside down, or on every label with **Every Number** (faces carrying several numbers, like D4 corners, stay unmarked). The dot is the font's period glyph, scaled to Dot Size × the stroke width of the font's "1" and set on the baseline; fonts without a usable period get a round dot. When there's room, the mark never moves the number: it's sized and placed as if it had none. Only when the mark wouldn't fit inside the margin (a number filling its face) does the number slide the shortest way that makes room, shrinking only if that isn't enough.
 
 ### Images on faces
 

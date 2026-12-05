@@ -850,6 +850,8 @@ function buildPanel() {
     select(settings, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
       label: 'Upright Marker (Whole Set)', onChange: () => { buildPanel(); rebuild(); },
       hint: 'A mark under or beside a number that shows which way is up. The dot is the font\'s own period, and the underline matches the font\'s underline thickness. It applies to every die in the set; the Glyphs table can still change it for one value.' }),
+    ...(settings.orientationMark === 'dot' ? [num(settings, 'dotScale', { label: 'Dot Size', min: 0.75, max: 3, step: 0.05, unit: '× stroke', onChange: () => rebuild(),
+      hint: 'How wide the dot is, compared with the thickness of the numbers\' strokes, so it looks right in any font (some fonts draw a tiny period). 1.25× is a little bolder than the strokes, like a typical period. It keeps the shape of the font\'s period and sits on the baseline.' })] : []),
     ...(settings.orientationMark === 'none' ? [] : [seg(settings, 'orientationMarkOn', [['ambiguous', '6 / 9 Only'], ['all', 'Every Number']], {
       label: 'Mark', onChange: () => rebuild(),
       hint: '6 / 9 Only: just the numbers that read as another number upside down (6 and 9; on a D100 also pairs like 16 and 91).\nEvery Number: all of them, so every face shows which way is up. Faces with several numbers (like D4 corners) are left unmarked.' })]),

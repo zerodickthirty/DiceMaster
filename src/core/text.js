@@ -189,6 +189,31 @@ export function needsOrientationMark(text, allTexts) {
   return r !== text && allTexts.includes(r);
 }
 
+const stems = new WeakMap();
+/**
+ * Stroke weight of the font's numbers, in cap heights: the width of the
+ * upright stroke of "1" halfway up (falling back to "l" or "I").
+ */
+function strokeWidth(font, tol) {
+  if (stems.has(font)) return stems.get(font);
+  let w = 0;
+  for (const ch of ['1', 'l', 'I']) {
+    let rings;
+    try { rings = shapeText(font, ch, { kerning: false }).elements.flatMap((c) => flatten(c, tol)); } catch { continue; }
+    const y = 0.5, xs = [];
+    for (const r of rings) for (let i = 0; i < r.length; i++) {
+      const [a, b] = [r[i], r[(i + 1) % r.length]];
+      if ((a[1] <= y) !== (b[1] <= y)) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let i = 0; i + 1 < xs.length; i += 2) w = Math.max(w, xs[i + 1] - xs[i]);
+    if (w > 0.03 && w < 0.6) break;
+    w = 0;
+  }
+  stems.set(font, w);
+  return w;
+}
+
 /** The font's period ('.') as rings in cap-height units, or null if it has none worth using. */
 function periodGlyph(font, tol) {
   let els;
@@ -205,7 +230,7 @@ function periodGlyph(font, tol) {
 
 /**
  * Build a full label: polygons (scale 1) plus layout metrics.
- * opts.mark: 'none' | 'underline' | 'dot'
+ * opts.mark: 'none' | 'underline' | 'dot'; opts.dotScale: dot width × the numbers' stroke width
  * opts.tol: flattening tolerance in cap heights
  */
 export function buildLabel(font, text, opts = {}) {
@@ -240,15 +265,22 @@ export function buildLabel(font, text, opts = {}) {
     parts.push([orient([[cx - w / 2, y0], [cx + w / 2, y0], [cx + w / 2, y1], [cx - w / 2, y1]])]);
     minY = y0;
   } else if (opts.mark === 'dot') {
-    // The font's own period, sitting on the baseline just after the number.
+    // The font's own period, sized from the numbers' stroke weight (opts.dotScale
+    // × stroke width wide; without it, as the font draws it), sitting on the
+    // baseline just after the number. Periods vary a lot between fonts; the
+    // strokes are what the dot should match.
     const dot = periodGlyph(font, tol);
+    const stem = opts.dotScale ? strokeWidth(font, tol) : 0;
+    const want = stem ? Math.max(0.3, Math.min(4, opts.dotScale)) * stem : 0;
     if (dot) {
-      const dx = inkMaxX + 0.08 - dot.minX;
-      parts.push(dot.rings.map((r) => orient(r.map(([x, y]) => [x + dx, y]))));
-      maxX = dot.maxX + dx;
+      const k = want ? want / (dot.maxX - dot.minX) : 1;
+      const x0 = inkMaxX + 0.08;
+      const at = ([x, y]) => [x0 + (x - dot.minX) * k, dot.minY + (y - dot.minY) * k];
+      parts.push(dot.rings.map((r) => orient(r.map(at))));
+      maxX = x0 + (dot.maxX - dot.minX) * k;
       minY = Math.min(minY, dot.minY);
     } else {
-      const r = 0.085;
+      const r = want ? want / 2 : 0.085;
       const cx = inkMaxX + 0.08 + r;
       parts.push([orient(circle(cx, minY + r, r, tol))]);
       maxX = cx + r;

@@ -7,7 +7,7 @@ import { buildLabel, buildGraphicLabel, rotateLabel, needsOrientationMark } from
 import { draftedSolid } from './draft.js';
 import { reliefOf, reliefPlacement, reliefCutter, faceRelief, projectionOf, projectionFrame, projectionPlacement, facesViewer } from './relief.js';
 import {
-  analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub, insetPolygon,
+  analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub, insetPolygon, convexHull, maxScaleAnywhere,
 } from './layout.js';
 
 export const DEFAULT_LAYOUT = {
@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS = {
   kerning: true,
   orientationMark: 'underline', // 'none' | 'underline' | 'dot'
   orientationMarkOn: 'ambiguous', // 'ambiguous' (6/9 and the like) | 'all' (every number)
+  dotScale: 1.25,        // upright dot width × the numbers' stroke width
   d4Style: 'vertex',     // 'vertex' (corners, read top) | 'edge' (edges, read bottom) | 'face'
   crystalLength: 2.6,    // D4 Crystal overall length, × width
   crystalTip: 0.5,       // D4 Crystal height of each pointed end, × width
@@ -518,7 +519,7 @@ export function planLabels(settings, font) {
       const { L: Li } = inst;
       const mark = inst.graphic ? 'none' : (inst.mark
         ?? ((settings.orientationMarkOn === 'all' ? !multi : needsOrientationMark(inst.text, multi ? [] : allTexts)) ? settings.orientationMark : 'none'));
-      const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.0005 };
+      const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, dotScale: settings.dotScale ?? 1.25, tol: 0.0005 };
       const base = inst.graphic ? buildGraphicLabel(inst.graphic) : buildLabel(font, inst.text, opts);
       if (!base) { warnings.push(`Face ${faceNames[fi]}: "${inst.text}" has no drawable glyphs in this font`); continue; }
       let ang = (Li.rotation * Math.PI) / 180;
@@ -579,22 +580,26 @@ export function planLabels(settings, font) {
     }
     it.pos = p;
   }
-  // Marks never move the number: it's sized and placed on its own. When the
-  // mark then won't fit inside the margin (a number filling its face), the
-  // number shrinks about its own center just enough to make room.
+  // Marks don't move the number when there's room: it's sized and placed on
+  // its own and the mark is drawn beside it. Only when the mark would cross
+  // the margin (a number filling its face) does the number slide the shortest
+  // way that makes room for both, shrinking only if even that isn't enough.
   for (const it of items) {
-    const mh = it.label.markHull, hps = it.analysis.hps, c = it.analysis.c;
-    if (!it.pos || !mh || !hps || !c) continue;
+    const mh = it.label.markHull, hps = it.analysis.hps;
+    if (!it.pos || !mh || !hps) continue;
     const tol = 1e-6 * Math.max(1, it.scale);
     const fits = (sc, p) => mh.every(([x, y]) => hps.every(({ n, d }) => n[0] * (p[0] + x * sc) + n[1] * (p[1] + y * sc) <= d + tol));
     if (fits(it.scale, it.pos)) continue;
-    const anchor = [it.pos[0] + c[0] * it.scale, it.pos[1] + c[1] * it.scale];
-    const at = (t) => [anchor[0] - c[0] * it.scale * t, anchor[1] - c[1] * it.scale * t];
-    let lo = 0, hi = 1;
-    for (let i = 0; i < 40; i++) { const t = (lo + hi) / 2; if (fits(it.scale * t, at(t))) lo = t; else hi = t; }
-    if (it.autoPos) { const auto = [it.autoPos[0] + c[0] * it.scale, it.autoPos[1] + c[1] * it.scale]; it.autoPos = [auto[0] - c[0] * it.scale * lo, auto[1] - c[1] * it.scale * lo]; }
-    it.pos = at(lo);
-    it.scale *= lo;
+    const both = { hull: convexHull([...it.label.hull, ...mh]) };
+    const s2 = Math.min(it.scale, maxScaleAnywhere(hps, both.hull) * (1 - 1e-9));
+    if (!(s2 > 0)) continue;
+    // Keep the number's center where it was, as near as the room allows.
+    const c = it.analysis.c || [0, 0];
+    const want = [it.pos[0] + c[0] * (it.scale - s2), it.pos[1] + c[1] * (it.scale - s2)];
+    const p = clampTranslation({ hps }, both, s2, want);
+    if (it.autoPos) it.autoPos = [it.autoPos[0] + p[0] - it.pos[0], it.autoPos[1] + p[1] - it.pos[1]];
+    it.pos = p;
+    it.scale = s2;
   }
   const shrunk = items.filter((it) => it.shrunk && it.scale > 0);
   if (shrunk.length) {
