@@ -579,6 +579,23 @@ export function planLabels(settings, font) {
     }
     it.pos = p;
   }
+  // Marks never move the number: it's sized and placed on its own. When the
+  // mark then won't fit inside the margin (a number filling its face), the
+  // number shrinks about its own center just enough to make room.
+  for (const it of items) {
+    const mh = it.label.markHull, hps = it.analysis.hps, c = it.analysis.c;
+    if (!it.pos || !mh || !hps || !c) continue;
+    const tol = 1e-6 * Math.max(1, it.scale);
+    const fits = (sc, p) => mh.every(([x, y]) => hps.every(({ n, d }) => n[0] * (p[0] + x * sc) + n[1] * (p[1] + y * sc) <= d + tol));
+    if (fits(it.scale, it.pos)) continue;
+    const anchor = [it.pos[0] + c[0] * it.scale, it.pos[1] + c[1] * it.scale];
+    const at = (t) => [anchor[0] - c[0] * it.scale * t, anchor[1] - c[1] * it.scale * t];
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 40; i++) { const t = (lo + hi) / 2; if (fits(it.scale * t, at(t))) lo = t; else hi = t; }
+    if (it.autoPos) { const auto = [it.autoPos[0] + c[0] * it.scale, it.autoPos[1] + c[1] * it.scale]; it.autoPos = [auto[0] - c[0] * it.scale * lo, auto[1] - c[1] * it.scale * lo]; }
+    it.pos = at(lo);
+    it.scale *= lo;
+  }
   const shrunk = items.filter((it) => it.shrunk && it.scale > 0);
   if (shrunk.length) {
     const min = Math.min(...shrunk.map((it) => it.scale));

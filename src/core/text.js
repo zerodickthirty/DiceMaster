@@ -227,6 +227,9 @@ export function buildLabel(font, text, opts = {}) {
   const orient = (r) => (Math.sign(ringArea(r)) === sign ? r : r.slice().reverse());
 
   const inkMinX = minX, inkMaxX = maxX, inkMinY = minY, inkMaxY = maxY;
+  // Layout sizes and places the number alone; a mark is drawn beside it afterwards.
+  const numberHull = convexHull(pts);
+  const nParts = parts.length;
   if (opts.mark === 'underline') {
     // As thick as the font's own underline (within reason), so it matches the lettering.
     const post = font.tables?.post, cap = capHeight(font);
@@ -251,15 +254,17 @@ export function buildLabel(font, text, opts = {}) {
       maxX = cx + r;
     }
   }
-  pts = parts.flat(2);
+  const markPts = parts.slice(nParts).flat(2);
   return {
     text,
     parts, // [[ring, ring...] per element]
-    hull: convexHull(pts),
-    bbox: { minX, minY, maxX, maxY },
-    // Orientation marks (underline/dot) are excluded from the anchor so the
-    // digit itself stays centered; the hull still includes them for fitting.
+    // Orientation marks (underline/dot) never move or shrink the number: the
+    // hull used for fitting and placing is the number's alone, and the anchor
+    // is its ink box. markHull is kept to check the mark stays on the face.
     // The cap box variant keeps baselines consistent across faces.
+    hull: numberHull,
+    markHull: markPts.length ? convexHull(markPts) : null,
+    bbox: { minX, minY, maxX, maxY },
     inkCenter: [(inkMinX + inkMaxX) / 2, (inkMinY + inkMaxY) / 2],
     capCenter: [(inkMinX + inkMaxX) / 2, 0.5],
   };
@@ -273,6 +278,7 @@ export function rotateLabel(label, ang) {
     ...label,
     parts: label.parts.map((rings) => rings.map((ring) => ring.map(r))),
     hull: convexHull(label.hull.map(r)),
+    markHull: label.markHull && label.markHull.map(r),
     inkCenter: r(label.inkCenter),
     capCenter: r(label.capCenter),
   };

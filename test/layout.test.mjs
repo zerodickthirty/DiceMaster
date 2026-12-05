@@ -165,6 +165,27 @@ test('upright marker: every number when asked; the dot is the font\'s own period
   assert.ok(Math.min(...extra.map((p) => p[0])) > plain.bbox.maxX, 'after the number');
 });
 
+test('upright marker never moves the number, and stays inside the margin', () => {
+  for (const layout of [{ mode: 'center', sizeMode: 'fit' }, { mode: 'box', sizeMode: 'fit' }, { mode: 'justify', sizeMode: 'fit' }, { mode: 'box', sizeMode: 'fit', fill: 0.8 }, { mode: 'center', sizeMode: 'fixed', size: 6 }]) {
+    const tag = JSON.stringify(layout);
+    const at = (orientationMark) => planLabels(settingsFor('d20', layout, { orientationMark }), font).items.find((it) => it.inst.text === '6');
+    const center = (it) => [it.pos[0] + it.analysis.c[0] * it.scale, it.pos[1] + it.analysis.c[1] * it.scale];
+    const none = at('none');
+    for (const m of [at('dot'), at('underline')]) {
+      const [a, b] = [center(m), center(none)];
+      assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6, `${tag} ${m.opts.mark}: number stays centered in the same place`);
+      assert.ok(m.scale <= none.scale + 1e-9, `${tag}: never larger`);
+      // With room to spare (fixed size, or fill < 1) the number is exactly the same.
+      if (layout.sizeMode === 'fixed' || (layout.fill < 1 && m.opts.mark === 'dot')) assert.ok(Math.abs(m.scale - none.scale) < 1e-9, `${tag} ${m.opts.mark}: same size when there's room`);
+      // Number and mark both inside the margin.
+      const pts = [...m.label.hull, ...m.label.markHull].map(([x, y]) => [m.pos[0] + x * m.scale, m.pos[1] + y * m.scale]);
+      const v = maxViolation(m.analysis.region, pts);
+      assert.ok(v < 1e-5, `${tag} ${m.opts.mark}: inside the margin (pokes out ${v} mm; scale ${m.scale} vs ${none.scale})`);
+      assert.ok(m.label.parts.length > none.label.parts.length, 'the mark is still cut');
+    }
+  }
+});
+
 test('opposite faces sum to n+1', () => {
   for (const type of ['d6', 'd8', 'd12', 'd20']) {
     const plan = planLabels(settingsFor(type), font);

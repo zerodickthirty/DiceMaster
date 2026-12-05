@@ -346,7 +346,7 @@ corner cell, so labels can't collide.
 - Letter spacing is added between glyph advances, after kerning, and measured in cap heights. It scales with the characters.
 - Font kerning pairs are applied (toggleable).
 - Centering uses the visible ink, or the cap-height box if you want consistent baselines.
-- Upright markers (underline or dot) go on any label that reads as another label when upside down, or on every label with **Every Number** (faces carrying several numbers, like D4 corners, stay unmarked). The dot is the font's period glyph set on the baseline; fonts without a usable period get a round dot. They are excluded from centering, so the digit itself stays centered.
+- Upright markers (underline or dot) go on any label that reads as another label when upside down, or on every label with **Every Number** (faces carrying several numbers, like D4 corners, stay unmarked). The dot is the font's period glyph set on the baseline; fonts without a usable period get a round dot. The mark never moves the number: the number is sized and placed as if it had none, and only if the mark then wouldn't fit inside the margin does the number shrink, about its own center, to make room.
 
 ### Images on faces
 
