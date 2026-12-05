@@ -15,7 +15,7 @@ import { faceDrawFrame, drawingHas } from './core/build.js';
 import { insetPolygon } from './core/layout.js';
 import { DICE } from './core/dice.js';
 import { unfold, faceAdjacency, hinge } from './core/net.js';
-import { reliefOf, reliefPlacement, grayFor, faceRelief, projectionOf, projectionFrame, projectionPlacement, facesViewer } from './core/relief.js';
+import { reliefOf, reliefPlacement, grayFor, faceRelief, projectionOf, projectionFrame, aimFaceOf, projectionPlacement, facesViewer } from './core/relief.js';
 
 const TRACE_PX = 1024;
 
@@ -1274,11 +1274,15 @@ export function createDrawPage(ctx) {
       const cv = document.createElement('canvas');
       cv.className = 'angle-canvas';
       cv.style.touchAction = 'none';
+      // Pinned to a face: the angle is fixed, so dragging only slides the picture.
+      const pinned = geo ? aimFaceOf(geo.faces, s.projection) : null;
+      if (pinned != null) st.angleDrag = 'move';
       const dragSeg = ui.seg(st, 'angleDrag', [['turn', 'Turn Die'], ['move', 'Move Picture']], { label: 'Drag to', onChange: () => { note.textContent = dragNote(); },
         hint: 'Turn Die: drag the die to turn it under the picture, which changes the viewing angle and where the picture lands on the faces.\nMove Picture: drag to slide the picture over the die.' });
-      const dragNote = () => (st.angleDrag === 'move' ? 'Drag to slide the picture over the die.' : 'Drag the die to turn it under the picture.');
+      const dragNote = () => (pinned != null ? `Looking straight at face ${geo.names[pinned] ?? pinned + 1}. Drag to slide the picture; choose Middle of the Faces under Look Straight At to turn the die freely.`
+        : st.angleDrag === 'move' ? 'Drag to slide the picture over the die.' : 'Drag the die to turn it under the picture.');
       const note = Object.assign(document.createElement('p'), { className: 'muted small', textContent: dragNote() });
-      bV.append(cv, dragSeg, note);
+      bV.append(cv, ...(pinned != null ? [] : [dragSeg]), note);
       p.append(dV);
       angleCanvas = cv;
       let drag = null;

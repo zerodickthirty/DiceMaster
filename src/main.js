@@ -1996,7 +1996,7 @@ function renderProjectionControls(el) {
   const has = !!(cur?.id && pics[cur.id]);
   const set = (patch, structural = false) => {
     const next = { ...(settings.projection || {}), ...patch };
-    for (const [k, v] of Object.entries(next)) if (k !== 'id' && k !== 'faces' && v === PROJECTION_DEFAULTS[k]) delete next[k];
+    for (const [k, v] of Object.entries(next)) if (k !== 'id' && k !== 'faces' && (v === PROJECTION_DEFAULTS[k] || v === undefined)) delete next[k];
     settings.projection = next;
     afterPictureChange(structural);
   };
@@ -2016,10 +2016,18 @@ function renderProjectionControls(el) {
   info.className = 'muted small';
   info.innerHTML = names.length ? `On faces <b>${names.map(escapeHtml).join(', ')}</b>. Click a face to add or remove it.` : 'Click faces to put the picture on them.';
   el.append(info);
+  // Look straight at one face (its normal points at the viewer), or aim freely.
+  const pinned = Number.isInteger(T.aimFace) && T.faces.includes(T.aimFace);
+  const aim = { v: pinned ? String(T.aimFace) : '' };
+  el.append(select(aim, 'v', [['', 'Middle of the Faces (Adjustable)'], ...T.faces.map((f) => [String(f), `Face ${lastFaceNames[f] ?? f + 1}`])], {
+    label: 'Look Straight At', onChange: () => set({ aimFace: aim.v === '' ? undefined : +aim.v }, true),
+    hint: 'Pick a face to pin the viewing angle square to it: the picture is projected straight onto that face, upright the way its number reads, and spreads from there onto the other chosen faces. Middle of the Faces starts between the chosen faces and lets you swing the aim with the sliders.' }));
   el.append(
-    num(T, 'turn', { label: 'Aim left/right', min: -60, max: 60, step: 1, unit: '°', onChange: () => set({ turn: T.turn }),
-      hint: 'The picture lines up when you look at the die from this direction. It starts looking straight at the middle of the chosen faces; swing it left or right here.' }),
-    num(T, 'tilt', { label: 'Aim up/down', min: -60, max: 60, step: 1, unit: '°', onChange: () => set({ tilt: T.tilt }) }),
+    ...(pinned ? [] : [
+      num(T, 'turn', { label: 'Aim left/right', min: -60, max: 60, step: 1, unit: '°', onChange: () => set({ turn: T.turn }),
+        hint: 'The picture lines up when you look at the die from this direction. It starts looking straight at the middle of the chosen faces; swing it left or right here.' }),
+      num(T, 'tilt', { label: 'Aim up/down', min: -60, max: 60, step: 1, unit: '°', onChange: () => set({ tilt: T.tilt }) }),
+    ]),
     num(T, 'rot', { label: 'Turn picture', min: -180, max: 180, step: 1, unit: '°', onChange: () => set({ rot: T.rot }) }),
     num(T, 'zoom', { label: 'Zoom', min: 0.5, max: 4, step: 0.05, unit: '×', onChange: () => set({ zoom: T.zoom }),
       hint: 'In the "Seen from the viewing angle" preview, drag the die to turn it under the picture, or switch to Move Picture to slide the picture.' }),

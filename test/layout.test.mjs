@@ -360,6 +360,17 @@ test('projected picture: one picture across chosen faces, seamless at edges, not
   assert.ok(own < three * 0.95, `own picture replaces the projection on that face (${own} vs ${three})`);
   // Aim nudges and other shapes still build solid.
   run({ projection: { id: 'grad', faces: trio, turn: 20, tilt: -15, rot: 30, zoom: 1.3, number: 'replace' } });
+  // Pinned to a face: looks straight along its normal, upright with its number, and ignores the aim sliders.
+  const Fp = projectionFrame(die.faces, { ...PROJECTION_DEFAULTS, faces: trio, aimFace: trio[1], turn: 25, tilt: -10 }, pictures.grad);
+  assert.ok(dotv(Fp.dir, die.faces[trio[1]].normal) > 0.999999, 'looks along the pinned face');
+  assert.ok(dotv(Fp.right, die.faces[trio[1]].u) > 0.999999, 'upright with the face');
+  const flat = projectionPlacement(die.faces[trio[1]], Fp);
+  const o = flat.toPic([0, 0]), ex = flat.toPic([1, 0]), ey = flat.toPic([0, 1]);
+  assert.ok(Math.abs(Math.hypot(ex[0] - o[0], ex[1] - o[1]) - Math.hypot(ey[0] - o[0], ey[1] - o[1])) < 1e-9, 'no stretch on the pinned face');
+  // A pinned face that's no longer chosen falls back to the adjustable aim.
+  const Fb = projectionFrame(die.faces, { ...PROJECTION_DEFAULTS, faces: trio, aimFace: far }, pictures.grad);
+  assert.ok(dotv(Fb.dir, corner) > 0.999, 'unpinned when the face is not chosen');
+  run({ projection: { id: 'grad', faces: trio, aimFace: trio[0] } });
   for (const type of ['d8', 'd20']) buildDieMesh(wasm, settingsFor(type, {}, { pictures, projection: { id: 'grad', faces: [0, 1, 2, 3] } }), font);
 });
 

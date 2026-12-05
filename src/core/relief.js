@@ -202,26 +202,40 @@ const rotAbout = (v, k, ang) => { // Rodrigues
 };
 const to3 = (f, [x, y]) => [0, 1, 2].map((i) => f.origin[i] + x * f.u[i] + y * f.v[i]);
 
+/** The face a projection is pinned to look straight at, if it is still one of its faces. */
+export function aimFaceOf(faces, p) {
+  const f = p?.aimFace;
+  return Number.isInteger(f) && p.faces?.includes(f) && faces[f]?.normal ? f : null;
+}
 /**
  * Viewing frame for a projection over die faces [{origin,u,v,normal,flat}]:
  * dir (from the die toward the viewer), right/up across the picture, and the
  * picture's half size hw/hh (mm) and center, so it covers every chosen face.
+ * With p.aimFace set it looks straight at that face (turn/tilt are ignored).
  */
 export function projectionFrame(faces, p, pic) {
   const chosen = p.faces.filter((fi) => faces[fi]?.flat?.length >= 3);
   if (!chosen.length) return null;
+  const pinned = aimFaceOf(faces, p);
   let d0 = norm(chosen.reduce((s, fi) => s.map((x, i) => x + faces[fi].normal[i]), [0, 0, 0]));
   if (!Math.hypot(...d0)) d0 = faces[chosen[0]].normal;
-  // "Up" on screen: the world's +Z where possible, so the aim feels natural.
-  const world = Math.abs(d0[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
-  const right0 = norm(cross(world, d0));
-  const turn = ((p.turn || 0) * Math.PI) / 180, tilt = ((p.tilt || 0) * Math.PI) / 180;
-  // Turn about the vertical (like orbiting the 3D view), then tilt about the new right-hand axis.
-  const d1 = rotAbout(d0, world, turn);
-  const c1 = cross(world, d1);
-  const right1 = Math.hypot(...c1) > 1e-6 ? norm(c1) : rotAbout(right0, world, turn);
-  const dir = norm(rotAbout(d1, right1, tilt));
-  let up = norm(cross(dir, right1)), right = norm(cross(up, dir));
+  let dir, right, up;
+  if (pinned != null) {
+    // Pinned: look straight at that face, with the picture upright the way its number reads.
+    const f = faces[pinned];
+    dir = norm(f.normal); right = norm(f.u); up = norm(cross(dir, right));
+  } else {
+    // "Up" on screen: the world's +Z where possible, so the aim feels natural.
+    const world = Math.abs(d0[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
+    const right0 = norm(cross(world, d0));
+    const turn = ((p.turn || 0) * Math.PI) / 180, tilt = ((p.tilt || 0) * Math.PI) / 180;
+    // Turn about the vertical (like orbiting the 3D view), then tilt about the new right-hand axis.
+    const d1 = rotAbout(d0, world, turn);
+    const c1 = cross(world, d1);
+    const right1 = Math.hypot(...c1) > 1e-6 ? norm(c1) : rotAbout(right0, world, turn);
+    dir = norm(rotAbout(d1, right1, tilt));
+    up = norm(cross(dir, right1)); right = norm(cross(up, dir));
+  }
   const a = ((p.rot || 0) * Math.PI) / 180;
   [right, up] = [right.map((x, i) => x * Math.cos(a) + up[i] * Math.sin(a)), up.map((x, i) => -right[i] * Math.sin(a) + x * Math.cos(a))];
   const aspect = pic.w / pic.h;
