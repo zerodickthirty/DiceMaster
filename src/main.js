@@ -9,6 +9,7 @@ import { DICE, buildDie } from './core/dice.js';
 import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues, drawingHas } from './core/build.js';
 import { RELIEF_DEFAULTS, PROJECTION_DEFAULTS, projectionOf, projectionFrame } from './core/relief.js';
 import { measureDiagram } from './measure.js';
+import { createNetView } from './netview.js';
 import { createUnits } from './units.js';
 import { createControls } from './controls.js';
 import { createBalancePage } from './balance.js';
@@ -100,6 +101,7 @@ const save = () => {
     if (!storageWarned) { storageWarned = true; setTimeout(() => setStatus('err', 'This browser\'s storage is full, so changes aren\'t being kept between visits. Save a project file, or remove unused pictures/images.'), 0); }
   }
   history.changed();
+  refreshNet();
 };
 
 // ---------------------------------------------------------------- history --
@@ -266,6 +268,7 @@ worker.onmessage = (e) => {
     const rh = $('#roundingHint');
     if (rh) rh.textContent = `Up to ${len(r.roundingMax * 0.9)} for this die (flats shrink as the radius grows).`;
     renderFaceChips();
+    refreshNet();
     if (drawPage?.active) drawPage.refresh({ soft: true });
   }
   balancePage?.render();
@@ -345,6 +348,7 @@ function duplicateDie(id) {
 
 function setViewMode(mode) {
   settings.viewMode = mode;
+  if (mode === 'set' && designView === 'net') setDesignView('3d');
   viewer.setMode(mode);
   fitNext = true;
   buildPanel();
@@ -566,6 +570,34 @@ viewer.setOrder(settings.dice.map((d) => d.id));
 viewer.setActive(settings.activeDie);
 viewer.setMode(settings.viewMode);
 viewer.onPick = (dieId, idx) => activateDie(dieId, idx);
+
+// ---------------------------------------------------------- unfolded view --
+// The Design page can show the active die laid flat instead of in 3D.
+let designView = 'net' === (() => { try { return localStorage.getItem('dicemaster.designView'); } catch { return null; } })() ? 'net' : '3d';
+let netView = null;
+function setDesignView(v) {
+  designView = v;
+  try { localStorage.setItem('dicemaster.designView', v); } catch { /* storage unavailable */ }
+  // The net shows one die; the whole-set view goes back to that die.
+  if (v === 'net' && settings.viewMode === 'set') { settings.viewMode = 'single'; viewer.setMode('single'); fitNext = true; buildPanel(); rebuild(); }
+  $('#view').classList.toggle('net-on', v === 'net');
+  $('#netView').hidden = v !== 'net';
+  for (const b of document.querySelectorAll('#designView button')) { const on = b.dataset.dv === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  refreshNet();
+}
+function refreshNet() {
+  if (designView !== 'net' || !lastResult) return;
+  netView ||= createNetView($('#netView'), {
+    onSelect: (fi) => selectFace(fi, { look: false }),
+    onLabelDrag: (e) => viewer.onLabelDrag(e),
+  });
+  // Leave room for the face editor where it floats over the left of the stage (not on phones, where it's a bottom sheet).
+  const pop = $('#facePop'), stageBox = $('#netView').getBoundingClientRect();
+  let leftInset = 0;
+  if (!pop.hidden && innerWidth > 800) { const pr = pop.getBoundingClientRect(); if (pr.width && pr.left < stageBox.left + stageBox.width / 2) leftInset = pr.right - stageBox.left + 8; }
+  netView.update({ result: lastResult, color: settings.color, ink: settings.ink || '#1f2a44', selected: selectedFace, overlays: !!settings.showOverlay, leftInset });
+}
+for (const b of document.querySelectorAll('#designView button')) b.onclick = () => setDesignView(b.dataset.dv);
 
 // Dragging numbers on the selected face: stored as an offset from the
 // automatic position (faceOverrides[face].nudge[k]); the build keeps it
@@ -1611,6 +1643,7 @@ function selectFace(idx, { look = true } = {}) {
   if (look && changed && idx != null && settings.autoLookAtFace !== false && settings.viewMode !== 'set') viewer.lookAtFace(idx);
   renderFaceChips();
   renderFaceEditor();
+  refreshNet();
   const imgBody = document.querySelector('#imageUpload')?.closest('.body');
   if (imgBody) renderImages(imgBody);
 }
@@ -2648,7 +2681,7 @@ savedFonts()
     buildPanel();
   })
   .then(() => rebuild());
-window.__dicemaster = { history, get settings() { return settings; }, rebuild, selectFace, viewer, activateDie, setViewMode, addDice, saveProject, openProject, get result() { return lastResult; }, results };
+window.__dicemaster = { history, get settings() { return settings; }, get netView() { return netView; }, rebuild, selectFace, viewer, activateDie, setViewMode, addDice, saveProject, openProject, get result() { return lastResult; }, results };
 
 // ------------------------------------------------------------- offline ----
 // A service worker keeps every file the app needs, so after one visit it
@@ -2680,3 +2713,5 @@ function presetsPanel() {
   });
   return presetsInstance;
 }
+
+setDesignView(designView);

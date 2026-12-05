@@ -29,6 +29,7 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 - **?** next to a setting or section shows its help: hover on a computer, tap on a phone.
 - **Export ▾** holds every download: this die, the whole set, blank cores and a picture (the balance report's PDF is saved from the Balance page). Its **Options** group sets the picture's size, background and shape, and the curve tolerance and edge detail of exported files.
 - Clicking a face opens its editor beside the 3D view (a sheet along the bottom on phones). **Done** or Esc closes it.
+- **3D | Unfolded** at the top of the Design view switches between the 3D die and the active die laid flat, with the numbers exactly as they're cut. On the flat view, click a face to edit it and drag a selected face's number to move it. The choice is remembered; **Whole Set** view always shows 3D.
 
 ### Picture relief
 Cut a photo or picture into chosen faces with varying depth, like a lithophane: dark areas are cut deepest and white stays at the surface, so paint, ink or side light brings the picture out.

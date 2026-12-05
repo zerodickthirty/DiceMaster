@@ -69,6 +69,8 @@ function build(wasm, settings, font) {
       offset: it.pos && it.autoPos ? [it.pos[0] - it.autoPos[0], it.pos[1] - it.autoPos[1]] : [0, 0],
       hull: it.pos ? it.label.hull.map(([x, y]) => [it.pos[0] + x * it.scale, it.pos[1] + y * it.scale]) : [],
     })),
+    // Margin regions (face coordinates), for the Unfolded view's overlay.
+    regions: (() => { const seen = new Set(); return plan.items.filter((it) => it.analysis.region?.length >= 3 && !seen.has(`${it.fi}:${it.inst.cornerIdx}`) && seen.add(`${it.fi}:${it.inst.cornerIdx}`)).map((it) => ({ face: it.fi, poly: it.analysis.region })); })(),
     // Number outlines in face coordinates (0.01 mm), for guides on the Draw page.
     glyphs: plan.items.map((it) => ({ face: it.fi, rings: labelOutlines(it, font, settings).flat().map((r) => r.map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100])) })),
     drawFloor: plan.die.faces.map((_, fi) => Math.round(drawingFloor(plan, settings, fi) * 1000) / 1000),

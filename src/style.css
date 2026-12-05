@@ -426,3 +426,13 @@ body.page-balance .balance-stage { display: flex; flex-direction: column; positi
 .measure-svg .m-arrow { fill: var(--accent); }
 .measure-svg .m-label { fill: var(--accent); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .measure-cap { font-size: 12px; color: var(--muted); text-align: center; margin-top: 2px; max-width: 250px; }
+
+/* Design page: 3D or Unfolded */
+.design-view { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 6; background: var(--panel);
+  border-radius: 8px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); }
+.design-view button { padding: 5px 14px; }
+.net-view { position: absolute; inset: 0; z-index: 2; }
+.net-view[hidden] { display: none; }
+.net-canvas { display: block; width: 100%; height: 100%; }
+#view.net-on { visibility: hidden; }
+body.page-draw .design-view, body.page-draw .net-view, body.page-balance .design-view, body.page-balance .net-view { display: none !important; }
