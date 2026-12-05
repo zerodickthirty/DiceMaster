@@ -391,12 +391,12 @@ body.page-balance .balance-stage { display: flex; flex-direction: column; positi
 .pop-menu { position: absolute; z-index: 40; top: calc(100% + 6px); background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 6px; max-height: 75vh; overflow: auto; }
 .pop-menu[hidden] { display: none; }
-.project-menu { left: 0; width: 280px; display: flex; flex-direction: column; }
+.project-menu { right: 0; width: min(280px, calc(100vw - 32px)); display: flex; flex-direction: column; }
 .project-menu > button, .project-menu > .menu-item { border: 0; background: none; text-align: left; padding: 7px 8px; border-radius: 6px; font: inherit; font-weight: 500; color: var(--text); cursor: pointer; }
 .project-menu > button:hover, .project-menu > .menu-item:hover { background: var(--accent-soft); color: var(--accent); }
 .project-menu .em-head { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
 .storage-box { padding: 2px 8px 6px; font-size: 13px; }
-.prefs-pop { right: 0; width: 300px; padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+.prefs-pop { right: 0; width: min(300px, calc(100vw - 32px)); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
 .title-row .menu-wrap { flex: none; }
 .title-row h1 { margin-right: auto; }
 #prefsBtn { font-size: 16px; }
