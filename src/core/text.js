@@ -189,6 +189,20 @@ export function needsOrientationMark(text, allTexts) {
   return r !== text && allTexts.includes(r);
 }
 
+/** The font's period ('.') as rings in cap-height units, or null if it has none worth using. */
+function periodGlyph(font, tol) {
+  let els;
+  try { ({ elements: els } = shapeText(font, '.', { kerning: false })); } catch { return null; }
+  const rings = els.flatMap((contours) => flatten(contours, tol));
+  const pts = rings.flat();
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const b = { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  // Something period-like: small, and near the baseline (not a missing-glyph box).
+  if (b.maxX - b.minX > 0.45 || b.maxY - b.minY > 0.45 || b.maxY - b.minY < 0.03 || b.minY > 0.2) return null;
+  return { rings, ...b };
+}
+
 /**
  * Build a full label: polygons (scale 1) plus layout metrics.
  * opts.mark: 'none' | 'underline' | 'dot'
@@ -214,16 +228,28 @@ export function buildLabel(font, text, opts = {}) {
 
   const inkMinX = minX, inkMaxX = maxX, inkMinY = minY, inkMaxY = maxY;
   if (opts.mark === 'underline') {
-    const w = (inkMaxX - inkMinX) * 0.9, t = 0.09, gap = 0.12;
+    // As thick as the font's own underline (within reason), so it matches the lettering.
+    const post = font.tables?.post, cap = capHeight(font);
+    const ft = post?.underlineThickness > 0 ? post.underlineThickness / cap : 0.09;
+    const w = (inkMaxX - inkMinX) * 0.9, t = Math.min(0.16, Math.max(0.06, ft)), gap = 0.12;
     const cx = (inkMinX + inkMaxX) / 2;
     const y1 = minY - gap, y0 = y1 - t;
     parts.push([orient([[cx - w / 2, y0], [cx + w / 2, y0], [cx + w / 2, y1], [cx - w / 2, y1]])]);
     minY = y0;
   } else if (opts.mark === 'dot') {
-    const r = 0.085;
-    const cx = inkMaxX + 0.08 + r;
-    parts.push([orient(circle(cx, minY + r, r, tol))]);
-    maxX = cx + r;
+    // The font's own period, sitting on the baseline just after the number.
+    const dot = periodGlyph(font, tol);
+    if (dot) {
+      const dx = inkMaxX + 0.08 - dot.minX;
+      parts.push(dot.rings.map((r) => orient(r.map(([x, y]) => [x + dx, y]))));
+      maxX = dot.maxX + dx;
+      minY = Math.min(minY, dot.minY);
+    } else {
+      const r = 0.085;
+      const cx = inkMaxX + 0.08 + r;
+      parts.push([orient(circle(cx, minY + r, r, tol))]);
+      maxX = cx + r;
+    }
   }
   pts = parts.flat(2);
   return {

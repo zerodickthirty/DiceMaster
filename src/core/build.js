@@ -50,6 +50,7 @@ export const DEFAULT_SETTINGS = {
   tracking: 0.04,        // extra glyph spacing in cap heights
   kerning: true,
   orientationMark: 'underline', // 'none' | 'underline' | 'dot'
+  orientationMarkOn: 'ambiguous', // 'ambiguous' (6/9 and the like) | 'all' (every number)
   d4Style: 'vertex',     // 'vertex' (corners, read top) | 'edge' (edges, read bottom) | 'face'
   crystalLength: 2.6,    // D4 Crystal overall length, × width
   crystalTip: 0.5,       // D4 Crystal height of each pointed end, × width
@@ -516,7 +517,7 @@ export function planLabels(settings, font) {
     for (const inst of instances) {
       const { L: Li } = inst;
       const mark = inst.graphic ? 'none' : (inst.mark
-        ?? (needsOrientationMark(inst.text, multi ? [] : allTexts) ? settings.orientationMark : 'none'));
+        ?? ((settings.orientationMarkOn === 'all' ? !multi : needsOrientationMark(inst.text, multi ? [] : allTexts)) ? settings.orientationMark : 'none'));
       const opts = { tracking: settings.tracking, kerning: settings.kerning, mark, tol: 0.0005 };
       const base = inst.graphic ? buildGraphicLabel(inst.graphic) : buildLabel(font, inst.text, opts);
       if (!base) { warnings.push(`Face ${faceNames[fi]}: "${inst.text}" has no drawable glyphs in this font`); continue; }

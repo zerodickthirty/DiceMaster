@@ -25,7 +25,7 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 - **⚙ Preferences** (next to the title) holds how the preview looks: die and number colors, Painted or Unpainted finish, margins, banana for scale, and turning to a selected face. None of these change the dice or are undo steps.
 - **Search settings** finds any setting across all tabs by its name or its help text.
 - **Editing strip:** always visible under the tabs, it shows which die you're on and whether changes go to the Whole Set or Only that die. A dot on a tab means this die has its own values there.
-- **Advanced** folds away settings most people never touch (kerning, the 6/9 marker, rotation and offsets, mesh quality, wireframe).
+- **Advanced** folds away settings most people never touch (kerning, rotation and offsets, mesh quality, wireframe).
 - **?** next to a setting or section shows its help: hover on a computer, tap on a phone.
 - **Export ▾** holds every download: this die, the whole set, blank cores and a picture (the balance report's PDF is saved from the Balance page). Its **Options** group sets the picture's size, background and shape, and the curve tolerance and edge detail of exported files.
 - Clicking a face opens its editor beside the 3D view (a sheet along the bottom on phones). **Done** or Esc closes it.
@@ -175,7 +175,7 @@ digits come out bigger than double digits. Fixed heights only shrink when they'd
 - Font kerning.
 - Centering on the visible ink or on the cap height.
 - Stroke-weight adjustment.
-- Automatic underline or dot markers for 6/9-style ambiguous labels.
+- **Upright marker** (Numbers › Font & Text, for the whole set): an underline or a dot showing which way is up, on just the 6/9-style numbers or on **Every Number**. The dot is the font's own period, so it matches the lettering (round in one font, square in another), and the underline takes the font's underline thickness.
 - Five bundled fonts, plus your own:
   - **Upload or drag in a font file** (.ttf, .otf, .woff, or a .ttc/.otc collection, where you pick the face). Works in every browser, including Firefox. Uploaded fonts are **remembered in the browser**, so they stay in the font list on later visits. You can remove them under "fonts saved in this browser".
   - **Fonts installed on your computer** can be listed directly in Chrome and Edge on desktop, after you grant permission. Firefox and Safari don't offer this browser feature for privacy reasons, so use upload there.
@@ -346,7 +346,7 @@ corner cell, so labels can't collide.
 - Letter spacing is added between glyph advances, after kerning, and measured in cap heights. It scales with the characters.
 - Font kerning pairs are applied (toggleable).
 - Centering uses the visible ink, or the cap-height box if you want consistent baselines.
-- 6/9-style markers (underline or dot) are added automatically to any label that reads as another label when upside down. They are excluded from centering, so the digit itself stays centered.
+- Upright markers (underline or dot) go on any label that reads as another label when upside down, or on every label with **Every Number** (faces carrying several numbers, like D4 corners, stay unmarked). The dot is the font's period glyph set on the baseline; fonts without a usable period get a round dot. They are excluded from centering, so the digit itself stays centered.
 
 ### Images on faces
 

@@ -41,7 +41,7 @@ const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
-const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
+const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
@@ -166,7 +166,8 @@ function dieSettings(entry, src = settings) {
   for (const k of [...UI_KEYS, ...DIE_KEYS]) delete shared[k];
   const own = src === settings && entry.id === settings.activeDie ? pick(settings, DIE_KEYS) : pick(entry, DIE_KEYS);
   const ov = own.overrides || {};
-  const { layout: ovLayout, fontKey: _f, ...ovRest } = ov;
+  // The upright marker is set for the whole set; older projects may have per-die values.
+  const { layout: ovLayout, fontKey: _f, orientationMark: _m, orientationMarkOn: _mo, ...ovRest } = ov;
   delete own.overrides;
   // The Draw page's draft stays out of builds: only what was applied is engraved.
   if (own.drawing) { const { draft: _d, ...applied } = own.drawing; own.drawing = drawingHas(applied) ? applied : null; }
@@ -705,7 +706,7 @@ const TABS = [['dice', 'Dice'], ['numbers', 'Numbers'], ['surface', 'Surface']];
 // Old tab names (saved in projects and this browser) and where they went.
 const TAB_MOVED = { set: 'dice', shape: 'dice', layout: 'numbers', output: 'dice' };
 // Per-die override groups, one per section (each has its own "Reset to Set").
-const FONT_KEYS = ['fontKey', 'tracking', 'kerning', 'strokeAdjust', 'orientationMark'];
+const FONT_KEYS = ['fontKey', 'tracking', 'kerning', 'strokeAdjust'];
 const ENGRAVE_KEYS = ['style', 'depth', 'draftAngle', 'engraveStyle', 'vAngle', 'outlineWidth', 'balance'];
 const BORDER_KEYS = ['border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance'];
 
@@ -845,10 +846,15 @@ function buildPanel() {
       hint: 'Extra space between characters, as a fraction of character height. Measured between glyph advances, after kerning.' }),
     num(S, 'strokeAdjust', { label: 'Stroke weight', min: -0.3, max: 0.3, step: 0.01, unit: 'mm', onChange,
       hint: 'Grow (+) or shrink (−) glyph outlines. Helps thin fonts survive printing.' }),
+    // Whole set (never per die), so it reads the same on every die.
+    select(settings, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
+      label: 'Upright Marker (Whole Set)', onChange: () => { buildPanel(); rebuild(); },
+      hint: 'A mark under or beside a number that shows which way is up. The dot is the font\'s own period, and the underline matches the font\'s underline thickness. It applies to every die in the set; the Glyphs table can still change it for one value.' }),
+    ...(settings.orientationMark === 'none' ? [] : [seg(settings, 'orientationMarkOn', [['ambiguous', '6 / 9 Only'], ['all', 'Every Number']], {
+      label: 'Mark', onChange: () => rebuild(),
+      hint: '6 / 9 Only: just the numbers that read as another number upside down (6 and 9; on a D100 also pairs like 16 and 91).\nEvery Number: all of them, so every face shows which way is up. Faces with several numbers (like D4 corners) are left unmarked.' })]),
     advanced('font',
-      check(S, 'kerning', { label: 'Use font kerning', onChange }),
-      select(S, 'orientationMark', [['underline', 'Underline'], ['dot', 'Dot'], ['none', 'None']], {
-        label: '6 / 9 marker', onChange, hint: 'Added automatically to labels that read as another label upside down.' })),
+      check(S, 'kerning', { label: 'Use font kerning', onChange })),
   );
   const [dGly, bGly] = section('Glyphs (whole set)', false, 'One place to set what every value shows across the whole set: text, an image, a 6/9 marker or a size.');
   renderGlyphs(bGly);

@@ -4,6 +4,7 @@ import { parse } from 'opentype.js/dist/opentype.mjs';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { planLabels, labelOutlines, buildDieMesh, DEFAULT_SETTINGS, rollOdds } from '../src/core/build.js';
+import { buildLabel } from '../src/core/text.js';
 import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/core/layout.js';
 import { DICE, buildDie } from '../src/core/dice.js';
 import { draftedSolid } from '../src/core/draft.js';
@@ -144,6 +145,24 @@ test('6 and 9 get orientation marks; 16 and 19 do not', () => {
   assert.equal(mark('9'), 'underline');
   assert.equal(mark('16'), 'none');
   assert.equal(mark('19'), 'none');
+});
+
+test('upright marker: every number when asked; the dot is the font\'s own period', () => {
+  const all = planLabels(settingsFor('d20', {}, { orientationMarkOn: 'all', orientationMark: 'dot' }), font);
+  assert.ok(all.items.every((it) => it.opts.mark === 'dot'), 'every number marked');
+  // D4 corners carry three numbers per face: left unmarked even with Every Number.
+  const d4 = planLabels(settingsFor('d4', {}, { orientationMarkOn: 'all', d4Style: 'vertex' }), font);
+  assert.ok(d4.items.every((it) => it.opts.mark === 'none'), 'multi-number faces unmarked');
+  // The dot is the period glyph, sitting on the baseline after the number.
+  const plain = buildLabel(font, '6', {}), dotted = buildLabel(font, '6', { mark: 'dot' });
+  const period = buildLabel(font, '.', {});
+  const extra = dotted.parts.at(-1).flat();
+  const w = (pts) => Math.max(...pts.map((p) => p[0])) - Math.min(...pts.map((p) => p[0]));
+  const h = (pts) => Math.max(...pts.map((p) => p[1])) - Math.min(...pts.map((p) => p[1]));
+  const pp = period.parts.flat(2);
+  assert.ok(Math.abs(w(extra) - w(pp)) < 1e-9 && Math.abs(h(extra) - h(pp)) < 1e-9, 'same size as the period');
+  assert.ok(Math.abs(Math.min(...extra.map((p) => p[1])) - Math.min(...pp.map((p) => p[1]))) < 1e-9, 'on the baseline like the period');
+  assert.ok(Math.min(...extra.map((p) => p[0])) > plain.bbox.maxX, 'after the number');
 });
 
 test('opposite faces sum to n+1', () => {
