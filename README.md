@@ -95,6 +95,7 @@ D4, D6, D8, D10, D% (percentile 00–90), D12 and D20, plus:
 - Engraving never weakens an edge: on steep sharp edges (a D4 or D3), numbers and borders keep far enough in that cuts on neighboring faces can't meet inside the edge (at least 0.2 mm of material stays between them).
 - The D8 and D10 (and D%, D14, D16) heights, tip to tip, are adjustable. A taller D8 keeps all eight faces identical, so it stays fair.
 - Shape lengths (heights, coin thickness, crystal length and tip) are entered in millimeters (or inches). They keep their proportions when you change the die's Size.
+- Hovering **Size** or one of these lengths shows a drawing of the die with a dimension line for exactly what it measures (distance across faces, edge length, diameter, tip-to-tip height and so on), updating as you drag.
 - D4 variants:
   - **Numbers at corners** (read the top).
   - **Numbers at edges** (read the bottom: every visible face shows the roll along its bottom edge).

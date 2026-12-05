@@ -8,6 +8,7 @@ import { toSTEP } from './step.js';
 import { DICE, buildDie } from './core/dice.js';
 import { DEFAULT_SETTINGS, DEFAULT_LAYOUT, glyphKey, dieValues, drawingHas } from './core/build.js';
 import { RELIEF_DEFAULTS, PROJECTION_DEFAULTS, projectionOf, projectionFrame } from './core/relief.js';
+import { measureDiagram } from './measure.js';
 import { createUnits } from './units.js';
 import { createControls } from './controls.js';
 import { createBalancePage } from './balance.js';
@@ -761,9 +762,9 @@ function buildPanel() {
         buildPanel(); rebuild();
       },
     }),
-    num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm',
+    withMeasure(num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm',
       // The shape's other lengths are shown in mm too, so they follow the size.
-      onChange: () => { onChange(); refreshShapeLengths(); } }),
+      onChange: () => { onChange(); refreshShapeLengths(); } }), 'size'),
   );
   bEdge.append(seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded'], ['chamfer', 'Chamfered']], {
     label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }));
@@ -1000,8 +1001,43 @@ function shapeLength(key, ratio, { min, max, label, hint, onChange }) {
   const lo = Math.ceil(mm(min) * 10) / 10, hi = Math.floor(mm(max) * 10) / 10;
   const el = num(proxy, key, { label, hint, min: lo, max: hi, step: 0.1, unit: 'mm', onChange });
   el.classList.add('shape-length');
+  withMeasure(el, key === 'crystalTip' ? 'tip' : 'height');
   el.remake = () => shapeLength(key, ratio, { min, max, label, hint, onChange });
   return el;
+}
+// Hovering (or focusing) Size or a shape length shows a drawing of what it measures.
+let measurePop = null, measureFor = null;
+function withMeasure(el, kind) {
+  if (!matchMedia('(hover: hover)').matches) return el;
+  const show = () => { measureFor = { el, kind }; drawMeasure(); };
+  const hide = () => { if (measureFor?.el === el && !el.matches(':hover') && !el.contains(document.activeElement)) { measureFor = null; measurePop?.classList.remove('on'); } };
+  el.addEventListener('mouseenter', show);
+  el.addEventListener('focusin', show);
+  el.addEventListener('mouseleave', hide);
+  el.addEventListener('focusout', () => setTimeout(hide));
+  el.addEventListener('input', () => queueMicrotask(drawMeasure));
+  el.addEventListener('change', () => queueMicrotask(drawMeasure));
+  return el;
+}
+function drawMeasure() {
+  if (!measureFor) return;
+  let { el } = measureFor;
+  if (!el.isConnected) {
+    // Remade after a size change: follow the field with the same key.
+    el = document.querySelector(`#controls [data-key="${el.dataset.key}"]`);
+    if (!el) return;
+    measureFor.el = el;
+  }
+  let geo;
+  try { geo = buildDie(settings.type, { ...settings, rounding: 0 }); } catch { return; }
+  const d = measureDiagram(geo, settings.type, measureFor.kind, { tip: (settings.crystalTip ?? 0.5) * settings.size, fmt: (v) => len(v) });
+  if (!d) return;
+  if (!measurePop) { measurePop = document.createElement('div'); measurePop.className = 'measure-pop'; measurePop.setAttribute('aria-hidden', 'true'); document.body.append(measurePop); }
+  measurePop.innerHTML = `${d.svg}<div class="measure-cap">${escapeHtml(d.caption)}</div>`;
+  const side = $('.side').getBoundingClientRect(), r = el.getBoundingClientRect();
+  measurePop.style.left = `${side.right + 10}px`;
+  measurePop.style.top = `${Math.max(8, Math.min(innerHeight - measurePop.offsetHeight - 8, r.top - 40))}px`;
+  measurePop.classList.add('on');
 }
 /** After a size change, show the shape lengths for the new size (in place, so a dragged slider keeps working). */
 function refreshShapeLengths() {
