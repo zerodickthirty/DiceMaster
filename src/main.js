@@ -761,7 +761,9 @@ function buildPanel() {
         buildPanel(); rebuild();
       },
     }),
-    num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm', onChange }),
+    num(settings, 'size', { label: `Size (${DICE[settings.type].sizeMeaning})`, min: 8, max: 60, step: 0.5, unit: 'mm',
+      // The shape's other lengths are shown in mm too, so they follow the size.
+      onChange: () => { onChange(); refreshShapeLengths(); } }),
   );
   bEdge.append(seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded'], ['chamfer', 'Chamfered']], {
     label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }));
@@ -779,13 +781,14 @@ function buildPanel() {
     bEdge.append(rf);
   }
   if (['d10', 'd00', 'd14', 'd16'].includes(settings.type)) {
-    bDie.append(num(settings, 'd10Height', { label: 'Pole height', min: 1.1, max: 2.6, step: 0.01, unit: '×', onChange,
-      hint: 'Apex height relative to ring radius. 1.809 is the dual of a uniform antiprism.' }));
+    const n = { d14: 7, d16: 8 }[settings.type] || 5;
+    bDie.append(shapeLength('d10Height', (h) => trapezoHeight(h, n), { label: 'Height (Tip to Tip)', min: 1.1, max: 2.6, onChange,
+      hint: `Distance from the top point to the bottom point. Size stays the distance across faces, so a taller die gets pointier. The standard shape is ${len(settings.size * trapezoHeight(1.809, n))} at this size.` }));
   }
   if (settings.type === 'd8') {
     settings.d8Height ??= 1;
-    bDie.append(num(settings, 'd8Height', { label: 'Pole height', min: 0.7, max: 2.2, step: 0.01, unit: '×', onChange,
-      hint: 'Height of the top and bottom points relative to the corners around the middle. 1 is the standard D8; higher makes a taller, pointier die. All eight faces stay the same shape, so it stays fair. Size is still the distance across faces.' }));
+    bDie.append(shapeLength('d8Height', (h) => Math.sqrt(2 * h * h + 1), { label: 'Height (Tip to Tip)', min: 0.7, max: 2.2, onChange,
+      hint: `Distance from the top point to the bottom point. The standard D8 is ${len(settings.size * Math.sqrt(3))} at this size; taller makes a pointier die. All eight faces stay the same shape, so it stays fair. Size is still the distance across faces.` }));
   }
   if (settings.type === 'd4') {
     bDie.append(select(settings, 'd4Style', [
@@ -804,21 +807,21 @@ function buildPanel() {
   }
   if (settings.type === 'd2') {
     settings.coinThickness ??= 0.16;
-    bDie.append(num(settings, 'coinThickness', { label: 'Thickness', min: 0.04, max: 0.5, step: 0.01, unit: '× d', onChange,
-      hint: 'Thickness as a fraction of the diameter (0.16 on a 25 mm coin = 4 mm thick).' }));
+    bDie.append(shapeLength('coinThickness', (t) => t, { label: 'Thickness', min: 0.04, max: 0.5, onChange,
+      hint: 'How thick the coin is, face to face.' }));
   }
   if (settings.type === 'd7') {
     settings.prismHeight ??= 0.62;
-    bDie.append(num(settings, 'prismHeight', { label: 'Height', min: 0.2, max: 1.5, step: 0.01, unit: '× w', onChange,
-      hint: 'Distance between the two pentagon ends, as a multiple of the width. Around 0.62 lands on an end about as often as on each side (it varies with the surface).' }));
+    bDie.append(shapeLength('prismHeight', (t) => t, { label: 'Height', min: 0.2, max: 1.5, onChange,
+      hint: `Distance between the two pentagon ends. About ${len(settings.size * 0.62)} at this size lands on an end about as often as on each side (it varies with the surface).` }));
   }
   if (['d4crystal', 'd3', 'dbarrel'].includes(settings.type)) {
     settings.crystalLength ??= 2.6;
     settings.crystalTip ??= 0.5;
-    bDie.append(num(settings, 'crystalLength', { label: 'Length', min: 1.6, max: 4, step: 0.05, unit: '× w', onChange,
-      hint: 'Overall length, tip to tip, as a multiple of the width.' }));
-    bDie.append(num(settings, 'crystalTip', { label: 'Tip Height', min: 0.05, max: 1.5, step: 0.05, unit: '× w', onChange,
-      hint: 'Height of each pointed (un-numbered) end, as a multiple of the width. Taller tips shorten the numbered faces; overall length stays the same.' }));
+    bDie.append(shapeLength('crystalLength', (t) => t, { label: 'Length', min: 1.6, max: 4, onChange,
+      hint: 'Overall length, tip to tip.' }));
+    bDie.append(shapeLength('crystalTip', (t) => t, { label: 'Tip Height', min: 0.05, max: 1.5, onChange,
+      hint: 'Height of each pointed (un-numbered) end. Taller tips shorten the numbered faces; overall length stays the same.' }));
   }
 
 
@@ -967,6 +970,42 @@ function buildPanel() {
   renderFaceEditor();
   if (searchQuery) applySearch();
   if (drawPage?.active) drawPage.refresh();
+}
+
+// ------------------------------------------------------- shape lengths --
+// Shape proportions are stored relative to the die's size (so resizing keeps
+// the shape), but shown and typed as lengths in mm: size × ratio(value).
+/** Tip-to-tip height of an n-gonal trapezohedron (D10 family), per unit of distance across faces. */
+function trapezoHeight(h, n = 5) {
+  const c36 = Math.cos(Math.PI / n), c = (h * (1 - c36)) / (1 + c36);
+  // Plane of one kite: the top point and the two ring corners beside it.
+  const e = [1, 0, c - h], f = [Math.cos((2 * Math.PI) / n), Math.sin((2 * Math.PI) / n), c - h];
+  const nn = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+  const ri = Math.abs(nn[2] * h) / Math.hypot(...nn);
+  return h / ri;
+}
+function shapeLength(key, ratio, { min, max, label, hint, onChange }) {
+  const mm = (v) => settings.size * ratio(v);
+  // Invert the (increasing) ratio by bisection.
+  const fromMm = (L) => {
+    let lo = min, hi = max;
+    for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (mm(m) < L) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  };
+  const proxy = {};
+  Object.defineProperty(proxy, key, {
+    get: () => Number(mm(settings[key]).toFixed(2)),
+    set: (v) => { settings[key] = Number(fromMm(v).toFixed(5)); },
+  });
+  const lo = Math.ceil(mm(min) * 10) / 10, hi = Math.floor(mm(max) * 10) / 10;
+  const el = num(proxy, key, { label, hint, min: lo, max: hi, step: 0.1, unit: 'mm', onChange });
+  el.classList.add('shape-length');
+  el.remake = () => shapeLength(key, ratio, { min, max, label, hint, onChange });
+  return el;
+}
+/** After a size change, show the shape lengths for the new size (in place, so a dragged slider keeps working). */
+function refreshShapeLengths() {
+  for (const el of document.querySelectorAll('#controls .shape-length')) el.replaceWith(el.remake());
 }
 
 // ------------------------------------------------------------- search ----
