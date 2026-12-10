@@ -68,6 +68,7 @@ export const DEFAULT_SETTINGS = {
   graphics: {},          // { [id]: { name, contours (normalized), aspect } }
   pictures: {},          // { [id]: { name, w, h, data (base64 gray bytes) } } for picture reliefs
   reliefRes: 0.2,        // mm between height samples of a picture relief
+  weight: null,          // { number, strength %, wall mm }: a hidden pocket that makes `number` come up more often
   core: {                // blank core: the die shrunk to sit inside the numbers
     enabled: false,
     offset: 0.6,         // mm from the backs of the numbers to the core
@@ -155,9 +156,20 @@ function dropSlivers(Manifold, m, keep) {
   const parts = m.decompose();
   if (parts.length <= 1) { parts.forEach((p) => p.delete()); return m; }
   const good = parts.filter((p) => Math.abs(p.volume()) > 2e-3); // < a 0.13 mm cube: unprintable crumbs
+  if (good.length === parts.length) { parts.forEach((p) => p.delete()); return m; }
   parts.filter((p) => !good.includes(p)).forEach((p) => p.delete());
   good.forEach(keep);
-  return good.length === 1 ? good[0] : keep(Manifold.compose(good));
+  // Sealed hollows (a weighting pocket) come out as inside-out shells, which
+  // compose would drop: put the solids back together, then cut the hollows.
+  const solid = good.filter((p) => p.volume() > 0), hollow = good.filter((p) => p.volume() < 0);
+  let out = solid.length === 1 ? solid[0] : keep(Manifold.compose(solid));
+  for (const h of hollow) {
+    const hm = h.getMesh(), tv = hm.triVerts.slice();
+    for (let i = 0; i < tv.length; i += 3) { const t = tv[i + 1]; tv[i + 1] = tv[i + 2]; tv[i + 2] = t; }
+    const Mesh = h.getMesh().constructor;
+    out = keep(out.subtract(keep(new Manifold(new Mesh({ numProp: hm.numProp, vertProperties: hm.vertProperties, triVerts: tv })))));
+  }
+  return out;
 }
 
 /**
@@ -277,6 +289,58 @@ export function rollOdds(die, settings, names, fairCom, com) {
   const fair = share(fairCom), now = share(com);
   if (!fair || !now) return null;
   return [...fair.keys()].map((name) => ({ name, fair: fair.get(name), p: now.get(name) }));
+}
+
+/**
+ * Which way to move the center of mass so `number` comes up more: toward the
+ * face that's down when it reads (the most opposite face; on a D4, its own
+ * face). Returns { down: face index, dir: unit vector from the center toward
+ * that face } or null if no face carries the number.
+ */
+export function weightDirection(die, settings, names, number) {
+  const j = names.findIndex((n) => n != null && String(n) === String(number));
+  if (j < 0) return null;
+  const faces = die.faces;
+  let down = j;
+  if (settings.type !== 'd4') {
+    const n = faces[j].normal;
+    // Ties (odd prisms) share the reading: average their directions.
+    const d = faces.map((g) => v3.dot(n, g.normal));
+    const min = Math.min(...d);
+    const tied = d.map((x, i) => i).filter((i) => d[i] <= min + 1e-6);
+    down = tied[0];
+    const sum = tied.reduce((a, i) => v3.add(a, faces[i].normal), [0, 0, 0]);
+    const l = Math.hypot(...sum);
+    if (l > 1e-9) return { down, dir: sum.map((x) => x / l) };
+  }
+  return { down, dir: faces[down].normal.slice() };
+}
+
+/**
+ * The hidden pocket that weights a die: the die shrunk by the wall (plus the
+ * deepest cut and any edge rounding, so nothing ever breaks into it), then
+ * cut by a plane square to the weighting direction. Only the part on the
+ * side of the number that should come up is kept: that side gets lighter, so
+ * the opposite face settles down. Strength 1 puts the plane through the
+ * center (the most a hollow can do); smaller values move it out, making a
+ * smaller pocket. Returns { verts, dir, offset, t } or a { skip } reason.
+ */
+export function weightPlan(die, settings, names, center = [0, 0, 0]) {
+  const w = settings.weight;
+  if (!w || w.number == null || w.number === '') return null;
+  const strength = Math.max(0, Math.min(1, Number(w.strength ?? 60) / 100));
+  if (strength <= 0) return null;
+  const wd = weightDirection(die, settings, names, w.number);
+  if (!wd) return { skip: `Weighting skipped: no face shows "${w.number}".` };
+  const deepest = Math.max(0, ...die.faces.map((f, i) => faceEngraveDepth(settings, i)));
+  const t = Math.max(0.4, Number(w.wall ?? 1.2)) + deepest + (die.rounding || 0);
+  if (t >= die.inradius * 0.9) return { skip: 'Weighting skipped: the walls leave no room inside this die. Make the wall thinner or the die bigger.' };
+  const { verts } = shrunkSolid(die, t, 0);
+  const up = wd.dir.map((x) => -x); // the pocket goes on the side away from the down face
+  const along = verts.map((p) => v3.dot(p, up));
+  const c = v3.dot(center, up), hi = Math.max(...along);
+  if (!(hi > c + 1e-3)) return { skip: 'Weighting skipped: no room for a pocket on that side.' };
+  return { verts, dir: up, offset: c + (1 - strength) * (hi - c), t, down: wd.down };
 }
 
 /** Core geometry for a die: how far in it sits (t) and its edge radius. */
@@ -842,6 +906,20 @@ export function buildDieMesh(wasm, settings, font) {
         plan.warnings.push(`Pictures on ${reliefCuts.length} face(s) remove material from those faces only, so the die may roll slightly unevenly.`);
       }
     }
+    // Weighting: a sealed pocket inside, on the favored number's side.
+    let pocketId = -1;
+    plan.weight = null;
+    const wp = weightPlan(die, settings, plan.faceNames, bodyCom);
+    if (wp?.skip) plan.warnings.push(wp.skip);
+    else if (wp && settings.core?.enabled) plan.warnings.push('Weighting skipped: it can\'t be combined with a blank core.');
+    else if (wp) {
+      const pocket = keep(keep(keep(Manifold.hull(wp.verts)).trimByPlane(wp.dir, wp.offset)).asOriginal());
+      if (!pocket.isEmpty() && pocket.volume() > 1e-3) {
+        pocketId = pocket.originalID();
+        result = keep(result.subtract(pocket));
+        plan.weight = { volume: pocket.volume(), wall: wp.t, number: String(settings.weight.number) };
+      }
+    }
     // Blank core: a separate solid (the numbered die itself stays solid).
     let core = null;
     const cp = corePlan(die, settings);
@@ -864,7 +942,7 @@ export function buildDieMesh(wasm, settings, font) {
     const rawLabel = new Uint8Array(raw.triVerts.length / 3);
     if (raw.runIndex && raw.runOriginalID) {
       for (let r = 0; r < raw.runOriginalID.length; r++) {
-        if (raw.runOriginalID[r] === bodyId) continue;
+        if (raw.runOriginalID[r] === bodyId || raw.runOriginalID[r] === pocketId) continue;
         // 1: numbers and drawings (solid ink); 2: picture reliefs (shaded by depth).
         rawLabel.fill(reliefIds.has(raw.runOriginalID[r]) ? 2 : 1, raw.runIndex[r] / 3, raw.runIndex[r + 1] / 3);
       }
@@ -896,6 +974,7 @@ export function buildDieMesh(wasm, settings, font) {
     stats.balance = {
       offset, vector: off, leanFace: lean >= 0 && offset > 1e-6 ? plan.faceNames[lean] : null,
       depths: plan.balance,
+      weight: plan.weight,
       odds: rollOdds(die, settings, plan.faceNames, bodyCom, com),
     };
     return {

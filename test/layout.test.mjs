@@ -3,7 +3,7 @@ import Module from 'manifold-3d';
 import { parse } from 'opentype.js/dist/opentype.mjs';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { planLabels, labelOutlines, buildDieMesh, DEFAULT_SETTINGS, rollOdds } from '../src/core/build.js';
+import { planLabels, labelOutlines, buildDieMesh, DEFAULT_SETTINGS, rollOdds, weightPlan } from '../src/core/build.js';
 import { buildLabel } from '../src/core/text.js';
 import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/core/layout.js';
 import { DICE, buildDie } from '../src/core/dice.js';
@@ -810,6 +810,49 @@ test('roll odds: fair die is even; a heavy face makes its opposite number likeli
   const n4 = ['1', '2', '3', '4'];
   const o4 = rollOdds(d4, { type: 'd4' }, n4, [0, 0, 0], d4.faces[0].normal.map((x) => x * 0.05));
   assert.equal(o4.reduce((a, b) => (b.p > a.p ? b : a)).name, '1');
+});
+
+test('weighted die: the chosen number becomes the most likely, more so at higher strength', () => {
+  for (const [type, number] of [['d6', '6'], ['d20', '20'], ['d4', '4'], ['d10', '3'], ['d12', '1']]) {
+    let last = 0;
+    for (const strength of [30, 100]) {
+      const r = buildDieMesh(wasm, settingsFor(type, {}, { weight: { number, strength, wall: 1.2 } }), font);
+      assert.equal(r.stats.status, 'NoError', `${type} mesh`);
+      assert.equal(r.stats.genus, -1, `${type}: one sealed pocket`);
+      const o = r.stats.balance.odds;
+      const me = o.find((x) => x.name === number);
+      assert.ok(me.p > me.fair, `${type}: ${number} likelier than fair`);
+      assert.ok(o.every((x) => x === me || x.p < me.p), `${type}: ${number} most likely`);
+      assert.ok(me.p > last, `${type}: stronger at ${strength}%`);
+      last = me.p;
+      assert.ok(r.stats.balance.weight.volume > 0);
+    }
+  }
+});
+
+test('weighted die: the pocket keeps the wall clear of every face and engraving', () => {
+  for (const type of ['d6', 'd20', 'd8']) {
+    const s = settingsFor(type, {}, { edges: 'rounded', rounding: 1, weight: { number: '1', strength: 100, wall: 1.5 } });
+    const plan = planLabels(s, font);
+    const wp = weightPlan(plan.die, s, plan.faceNames);
+    assert.ok(wp && !wp.skip, type);
+    for (const f of plan.die.faces) {
+      const d = f.normal[0] * f.origin[0] + f.normal[1] * f.origin[1] + f.normal[2] * f.origin[2];
+      for (const v of wp.verts) {
+        const gap = d - (f.normal[0] * v[0] + f.normal[1] * v[1] + f.normal[2] * v[2]);
+        assert.ok(gap >= 1.5 + s.depth + 1 - 1e-6, `${type}: gap ${gap.toFixed(3)}`);
+      }
+    }
+  }
+});
+
+test('weighted die: off by default, and a number the die lacks only warns', () => {
+  const plain = buildDieMesh(wasm, settingsFor('d6'), font);
+  assert.equal(plain.stats.genus, 0);
+  assert.equal(plain.stats.balance.weight, null);
+  const r = buildDieMesh(wasm, settingsFor('d6', {}, { weight: { number: '19', strength: 60 } }), font);
+  assert.equal(r.stats.genus, 0);
+  assert.ok(r.plan.warnings.some((w) => /no face shows "19"/.test(w)));
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

@@ -20,7 +20,7 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 
 ### Finding your way around
 - **Three pages:** **Design** (the settings and the 3D view), **Graphics** (drawings and pictures on the faces) and **Balance** (the whole set's balance report).
-- **Three tabs on the Design page:** **Dice** (the dice in the set, die type and size, edges, style presets, blank cores), **Numbers** (font and text, placement and scaling, faces, glyphs, images) and **Surface** (engraving, the balance option, face border, and a summary of the die's graphics with a link to the Graphics page).
+- **Three tabs on the Design page:** **Dice** (the dice in the set, die type and size, edges, style presets, weighting, blank cores), **Numbers** (font and text, placement and scaling, faces, glyphs, images) and **Surface** (engraving, the balance option, face border, and a summary of the die's graphics with a link to the Graphics page).
 - **Project ▾** (next to the project name) holds Save to File, Open File…, Copy Share Link, New Project and the Browser Storage readout.
 - **⚙ Preferences** (next to the title) holds how the preview looks: die and number colors, Painted or Unpainted finish, margins, banana for scale, and turning to a selected face. None of these change the dice or are undo steps.
 - **Search settings** finds any setting across all tabs by its name or its help text.
@@ -273,6 +273,28 @@ shown in inches and A4 when in millimeters: a summary table of the set, then eac
 (with the earlier version's ticks when comparing, or the simulated counts when Simulated Rolls is showing).
 
 ![Comparing with an earlier version](docs/images/balance-compare.png)
+
+### Weighted dice
+**Weighted Die** (Dice tab, per die) makes one number come up more often. Pick the number in
+**Weighted Toward**, and a sealed pocket is hollowed inside the die on that number's side. The
+opposite side is heavier, settles down, and leaves the number on top (on a D4 the number reads from
+the face that lands down, so the pocket goes on the far side).
+
+- **Strength** sets how much of the inside on that side is hollow. 100% hollows the whole half, the
+  most a hollow can do.
+- **Wall Around the Pocket** is the solid material kept between the pocket and the surface. It is
+  measured from the bottom of the deepest engraving, and edge rounding is added to it, so nothing
+  ever breaks into the pocket.
+- The section shows the number's odds and the pocket's size as you change them. The status line
+  says which number the die favors, and the Balance page marks the die **Weighted toward …**
+  instead of off-balance.
+- Print at 100% infill: the pocket only matters if the rest of the die is solid. Slicers print a
+  closed hollow without support inside. Resin prints need a drain hole, or the pocket stays full of
+  liquid resin.
+
+With the usual static model for loaded dice, a 20 mm D20 at 100% strength rolls its number about
+6.3% of the time instead of 5%, and a 16 mm D6 about 19% instead of 16.7%. Real throws that tumble
+and bounce often show a stronger effect than this model predicts.
 
 ### Millimeters or inches
 The **mm | in** switch next to the title shows every length in millimeters or inches: the controls, the

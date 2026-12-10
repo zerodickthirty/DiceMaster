@@ -40,7 +40,7 @@ const BUILTIN_FONTS = [
 // edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection', 'weight'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
 const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
@@ -48,7 +48,7 @@ const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, drawing: null, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {}, projection: null });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, drawing: null, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {}, projection: null, weight: null });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
@@ -268,6 +268,7 @@ worker.onmessage = (e) => {
     const rh = $('#roundingHint');
     if (rh) rh.textContent = `Up to ${len(r.roundingMax * 0.9)} for this die (flats shrink as the radius grows).`;
     renderFaceChips();
+    refreshWeightChoices();
     refreshNet();
     if (drawPage?.active) drawPage.refresh({ soft: true });
   }
@@ -280,11 +281,11 @@ worker.onerror = (e) => setStatus('err', e.message || 'Worker failed');
 function showStatus() {
   const r = results.get(settings.activeDie);
   if (!r) return;
-  const good = (x) => x.stats.status === 'NoError' && x.stats.genus === 0 && (!x.core || x.core.status === 'NoError');
+  const good = (x) => x.stats.status === 'NoError' && x.stats.genus === (x.stats.balance?.weight ? -1 : 0) && (!x.core || x.core.status === 'NoError');
   const sizes = r.labels.map((l) => l.scale).filter((x) => x > 0);
   const hmin = Math.min(...sizes), hmax = Math.max(...sizes);
   const hTxt = sizes.length ? (Math.abs(hmax - hmin) < 0.005 ? len(hmin) : lenRange(hmin, hmax)) : '—';
-  let txt = `${dieName(activeEntry())}: ${good(r) ? (r.core ? 'watertight manifold, core ready' : 'watertight manifold') : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
+  let txt = `${dieName(activeEntry())}: ${good(r) ? (r.core ? 'watertight manifold, core ready' : r.stats.balance?.weight ? `watertight manifold, weighted toward ${r.stats.balance.weight.number}` : 'watertight manifold') : `mesh problem (${r.stats.status}, genus ${r.stats.genus})`} · ` +
     `${r.stats.triangles.toLocaleString()} tris · char height ${hTxt}${r.stats.cached ? '' : ` · ${r.stats.ms.toFixed(0)} ms`}`;
   let ok = good(r);
   if (settings.viewMode === 'set' && settings.dice.length > 1) {
@@ -295,6 +296,71 @@ function showStatus() {
   }
   if (r.setScale > 0 && settings.matchSet) txt += ` · set height ${len(r.setScale)}`;
   setStatus(ok ? 'ok' : 'err', txt);
+  showWeightOdds();
+}
+
+/** This die's numbers in face order (unnumbered tips left out, repeats once). */
+function weightChoices() {
+  const seen = new Set();
+  const list = (lastFaceNames || []).filter((n) => n != null && !/^T\d+$/.test(n) && !seen.has(String(n)) && seen.add(String(n))).map(String);
+  return list.every((n) => Number.isFinite(Number(n))) ? list.sort((a, b) => Number(a) - Number(b)) : list;
+}
+
+/**
+ * Weighted die: pick a number and how strongly to favor it. The build hollows
+ * a sealed pocket on that number's side, so the opposite face is heavier and
+ * settles down more often, leaving the number on top.
+ */
+function renderWeightControls(box) {
+  const w = settings.weight;
+  const choices = weightChoices();
+  const st = { number: w?.number ?? '' };
+  const pick = select(st, 'number', [['', 'None (fair)'], ...choices.map((n) => [n, n])], {
+    label: 'Weighted Toward',
+    hint: 'The number this die should land on more often. A sealed pocket is hollowed inside, on that number\'s side: the opposite side is heavier, settles down, and leaves the number on top (on a D4, the number reads from the face that lands down, so the pocket goes on the far side).',
+    onChange: () => {
+      settings.weight = st.number === '' ? null : { strength: 60, wall: 1.2, ...(settings.weight || {}), number: st.number };
+      buildPanel(); rebuild();
+    },
+  });
+  pick.id = 'weightPick';
+  box.append(pick);
+  if (!w?.number) return;
+  box.append(
+    num(w, 'strength', { label: 'Strength', min: 5, max: 100, step: 5, unit: '%', onChange: rebuild,
+      hint: 'How big the pocket is. 100% hollows the whole half of the inside on the number\'s side, the most a hollow can do; lower values leave more of it solid.' }),
+    num(w, 'wall', { label: 'Wall Around the Pocket', min: 0.8, max: 4, step: 0.1, unit: 'mm', onChange: rebuild,
+      hint: 'Solid material kept between the pocket and the surface, measured from the bottom of the deepest engraving. Thinner walls allow a bigger pocket and a stronger lean.' }),
+  );
+  const odds = document.createElement('p');
+  odds.id = 'weightOdds'; odds.className = 'small';
+  box.append(odds);
+  box.append(Object.assign(document.createElement('p'), { className: 'muted small',
+    textContent: 'Print at 100% infill: the pocket only matters if the rest of the die is solid. The slicer sees it as a closed hollow and prints a roof over it, so no support is needed inside. Resin prints need a drain hole, or the pocket stays full of liquid resin.' }));
+  showWeightOdds();
+}
+
+/** The number list comes from the latest build; fill it in when the face names arrive or change. */
+function refreshWeightChoices() {
+  const sel = document.querySelector('#weightPick select');
+  if (!sel) return;
+  const want = ['', ...weightChoices()];
+  const have = [...sel.options].map((o) => o.value);
+  if (want.join('\u0001') === have.join('\u0001')) return;
+  const v = settings.weight?.number ?? '';
+  sel.replaceChildren(...want.map((n) => Object.assign(document.createElement('option'), { value: n, textContent: n === '' ? 'None (fair)' : n })));
+  sel.value = want.includes(String(v)) ? String(v) : '';
+}
+
+function showWeightOdds() {
+  const el = document.getElementById('weightOdds');
+  const w = settings.weight;
+  if (!el || !w?.number) return;
+  const b = results.get(settings.activeDie)?.stats?.balance;
+  const o = b?.odds?.find((x) => String(x.name) === String(w.number));
+  if (!b?.weight || !o) { el.textContent = ''; return; }
+  const pct = (x) => `${(100 * x).toFixed(1)}%`;
+  el.innerHTML = `<strong>${escapeHtml(w.number)}</strong> comes up about <strong>${pct(o.p)}</strong> of the time (a fair die: ${pct(o.fair)}), ${(o.p / o.fair).toFixed(2)}× as often. Pocket: ${b.weight.volume < 1000 ? `${b.weight.volume.toFixed(0)} mm³` : `${(b.weight.volume / 1000).toFixed(2)} cm³`}.`;
 }
 
 // --------------------------------------------------------------- dice set ----
@@ -789,6 +855,7 @@ function buildPanel() {
         settings.size = DICE[settings.type].defaultSize;
         settings.labels = null;
         settings.faceOverrides = {};
+        settings.weight = null; // its numbers belong to the old type
         selectFace(null);
         fitNext = settings.viewMode !== 'set';
         syncActive();
@@ -946,6 +1013,10 @@ function buildPanel() {
   bFace.innerHTML = '<div id="faceChips" class="chips"></div><button type="button" id="resetFaces" class="link">Reset All Face Edits</button>';
   $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
 
+  // ------------------------------------------------------------ Weighting --
+  const [dWeight, bWeight] = section('Weighted die', !!settings.weight?.number, 'Make one number come up more often than the rest.');
+  renderWeightControls(bWeight);
+
   // --------------------------------------------------------------- Cores --
   const [dCore, bCore] = section('Blank cores', !!settings.core.enabled);
   const coreChanged = () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); rebuild(); };
@@ -967,7 +1038,7 @@ function buildPanel() {
 
 
   const groups = {
-    dice: [dSet, dDie, dEdge, dPre, dCore],
+    dice: [dSet, dDie, dEdge, dPre, dWeight, dCore],
     numbers: [dTxt, dLay, dFace, dGly, dImg],
     surface: [dEng, dBorder, dGfx],
   };
