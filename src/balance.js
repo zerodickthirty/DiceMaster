@@ -115,8 +115,7 @@ export function createBalancePage(ctx) {
     const b = res.get(d.id)?.stats?.balance;
     if (!b) return null;
     const size = res === results && d.id === ctx.settings.activeDie ? ctx.settings.size : d.size;
-    // A die weighted on purpose isn't off-balance: say what it favors instead.
-    const [cls, word] = b.weight ? ['weighted', `Weighted toward ${b.weight.number}`] : balanceRating(b.offset, size);
+    const [cls, word] = balanceRating(b.offset, size);
     const rows = oddsRows(b.odds);
     if (rows) rows.src = b.odds;
     return { b, size, cls, word, rows };
