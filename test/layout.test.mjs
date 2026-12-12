@@ -8,6 +8,7 @@ import { buildLabel } from '../src/core/text.js';
 import { insetPolygon, halfPlanes, polygonCentroid, convexHull } from '../src/core/layout.js';
 import { DICE, buildDie } from '../src/core/dice.js';
 import { draftedSolid } from '../src/core/draft.js';
+import { standPose, dieTopology } from '../src/core/supports.js';
 import { traceField, ringArea } from '../src/core/trace.js';
 import { unfold, faceAdjacency } from '../src/core/net.js';
 import { projectionFrame, projectionPlacement, PROJECTION_DEFAULTS } from '../src/core/relief.js';
@@ -810,6 +811,46 @@ test('roll odds: fair die is even; a heavy face makes its opposite number likeli
   const n4 = ['1', '2', '3', '4'];
   const o4 = rollOdds(d4, { type: 'd4' }, n4, [0, 0, 0], d4.faces[0].normal.map((x) => x * 0.05));
   assert.equal(o4.reduce((a, b) => (b.p > a.p ? b : a)).name, '1');
+});
+
+test('fin supports: one watertight master on the plate, fins never cut into the die', () => {
+  for (const [type, stand, edges] of [['d20', 'corner', 'sharp'], ['d6', 'edge', 'rounded'], ['d10', 'corner', 'rounded'], ['d4', 'corner', 'sharp'], ['d12', 'edge', 'sharp']]) {
+    const st = settingsFor(type, {}, { edges, supports: { ...DEFAULT_SETTINGS.supports, enabled: true, stand } });
+    const plain = buildDieMesh(wasm, settingsFor(type, {}, { edges }), font);
+    const r = buildDieMesh(wasm, st, font);
+    assert.equal(r.stats.supports.status, 'NoError', `${type} master`);
+    const M = new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: r.master.positions, triVerts: r.master.indices }));
+    const S = new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: r.supports.positions, triVerts: r.supports.indices }));
+    const parts = M.decompose();
+    assert.equal(parts.length, 1, `${type}: die, fins and raft are one piece`);
+    let zmin = Infinity;
+    for (let i = 2; i < r.master.positions.length; i += 3) zmin = Math.min(zmin, r.master.positions[i]);
+    assert.ok(Math.abs(zmin) < 1e-6, `${type}: rests on the plate`);
+    // Only the tooth tips overlap the die (each sinks 0.15 mm, 0.3 mm wide).
+    const overlap = plain.stats.volume + S.volume() - M.volume();
+    assert.ok(overlap >= -1e-3 && overlap < 0.03 * r.stats.supports.teeth + 0.05, `${type}: overlap ${overlap.toFixed(3)} mm³`);
+    // The preview supports sit outside the die, apart from those tips.
+    const D = new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: r.positions, triVerts: r.indices }));
+    const both = D.intersect(S);
+    assert.ok(both.volume() < 0.03 * r.stats.supports.teeth + 0.05, `${type}: preview overlap`);
+    assert.ok(r.stats.supports.teeth > 0 && r.stats.supports.fins > 0);
+    for (const x of [...parts, M, S, D, both]) x.delete();
+  }
+});
+
+test('fin supports: stepping through corners and edges turns the die', () => {
+  const die = planLabels(settingsFor('d20'), font).die;
+  const { verts, edges } = dieTopology(die);
+  assert.equal(verts.length, 12); assert.equal(edges.length, 30);
+  const a = standPose(die, 'corner', 0), b = standPose(die, 'corner', 1), w = standPose(die, 'corner', 12);
+  assert.equal(a.count, 12);
+  assert.ok(Math.hypot(...a.down.map((x, i) => x - b.down[i])) > 0.1, 'next corner differs');
+  assert.ok(Math.hypot(...a.down.map((x, i) => x - w.down[i])) < 1e-9, 'wraps around');
+  assert.equal(standPose(die, 'edge', -1).index, 29);
+  // The chosen corner ends up pointing straight down.
+  const R = a.R, d = a.down;
+  const z = R[2][0] * d[0] + R[2][1] * d[1] + R[2][2] * d[2];
+  assert.ok(Math.abs(z + 1) < 1e-9);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

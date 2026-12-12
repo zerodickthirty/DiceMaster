@@ -5,6 +5,7 @@
 import { buildDie, defaultLabels, d4VertexLabels, shrunkSolid, v3 } from './dice.js';
 import { buildLabel, buildGraphicLabel, rotateLabel, needsOrientationMark } from './text.js';
 import { draftedSolid } from './draft.js';
+import { buildSupports, SUPPORT_DEFAULTS } from './supports.js';
 import { reliefOf, reliefPlacement, reliefCutter, faceRelief, projectionOf, projectionFrame, projectionPlacement, facesViewer } from './relief.js';
 import {
   analyzeLabel, placeLabel, clampTranslation, directionVector, nearestCorner, polygonCentroid, sub, insetPolygon, convexHull, maxScaleAnywhere,
@@ -68,6 +69,8 @@ export const DEFAULT_SETTINGS = {
   graphics: {},          // { [id]: { name, contours (normalized), aspect } }
   pictures: {},          // { [id]: { name, w, h, data (base64 gray bytes) } } for picture reliefs
   reliefRes: 0.2,        // mm between height samples of a picture relief
+  supports: { ...SUPPORT_DEFAULTS }, // fin supports for printing a master (see supports.js)
+  supportCorner: 0,      // which corner (or edge) the die stands on
   core: {                // blank core: the die shrunk to sit inside the numbers
     enabled: false,
     offset: 0.6,         // mm from the backs of the numbers to the core
@@ -898,11 +901,26 @@ export function buildDieMesh(wasm, settings, font) {
       depths: plan.balance,
       odds: rollOdds(die, settings, plan.faceNames, bodyCom, com),
     };
+    // Fin supports for printing a master: the die stood on a corner or edge,
+    // joined to its fins and raft (print pose), plus the supports alone in
+    // die coordinates for the preview.
+    let supports = null, master = null;
+    if (settings.supports?.enabled) {
+      const sp = buildSupports(wasm, { result, die, plan, settings, which: settings.supportCorner || 0, keep });
+      if (sp) {
+        const sm = sp.supports.getMesh(), mm = sp.master.getMesh();
+        supports = { positions: sm.vertProperties.slice(), indices: sm.triVerts.slice() };
+        master = { positions: mm.vertProperties.slice(), indices: mm.triVerts.slice(), status: sp.master.status(), genus: sp.master.genus() };
+        stats.supports = { ...sp.info, status: sp.master.status(), genus: sp.master.genus() };
+      } else plan.warnings.push('Supports skipped: no edge of this die faces down in that pose.');
+    }
     return {
       positions: mesh.vertProperties.slice(), // numProp is 3: plain xyz
       indices: mesh.triVerts.slice(),
       triLabel,
       core,
+      supports,
+      master,
       stats,
       plan,
     };

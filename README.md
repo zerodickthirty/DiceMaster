@@ -20,14 +20,14 @@ npm run deploy   # build and publish to GitHub Pages (gh-pages branch)
 
 ### Finding your way around
 - **Three pages:** **Design** (the settings and the 3D view), **Graphics** (drawings and pictures on the faces) and **Balance** (the whole set's balance report).
-- **Three tabs on the Design page:** **Dice** (the dice in the set, die type and size, edges, style presets, blank cores), **Numbers** (font and text, placement and scaling, faces, glyphs, images) and **Surface** (engraving, the balance option, face border, and a summary of the die's graphics with a link to the Graphics page).
+- **Three tabs on the Design page:** **Dice** (the dice in the set, die type and size, edges, style presets, print supports, blank cores), **Numbers** (font and text, placement and scaling, faces, glyphs, images) and **Surface** (engraving, the balance option, face border, and a summary of the die's graphics with a link to the Graphics page).
 - **Project ▾** (next to the project name) holds Save to File, Open File…, Copy Share Link, New Project and the Browser Storage readout.
 - **⚙ Preferences** (next to the title) holds how the preview looks: die and number colors, Painted or Unpainted finish, margins, banana for scale, and turning to a selected face. None of these change the dice or are undo steps.
 - **Search settings** finds any setting across all tabs by its name or its help text.
 - **Editing strip:** always visible under the tabs, it shows which die you're on and whether changes go to the Whole Set or Only that die. A dot on a tab means this die has its own values there.
 - **Advanced** folds away settings most people never touch (kerning, rotation and offsets, mesh quality, wireframe).
 - **?** next to a setting or section shows its help: hover on a computer, tap on a phone.
-- **Export ▾** holds every download: this die, the whole set, blank cores and a picture (the balance report's PDF is saved from the Balance page). Its **Options** group sets the picture's size, background and shape, and the curve tolerance and edge detail of exported files.
+- **Export ▾** holds every download: this die, the whole set, print masters with supports, blank cores and a picture (the balance report's PDF is saved from the Balance page). Its **Options** group sets the picture's size, background and shape, and the curve tolerance and edge detail of exported files.
 - Clicking a face opens its editor beside the 3D view (a sheet along the bottom on phones). **Done** or Esc closes it.
 - **3D | Unfolded** at the top of the Design view switches between the 3D die and the active die laid flat, with the numbers exactly as they're cut. On the flat view, click a face to edit it and drag a selected face's number to move it. The choice is remembered; **Whole Set** view always shows 3D.
 
@@ -150,6 +150,25 @@ inside the numbers. The numbered dice themselves stay solid.
 - Cores export separately, from the Blank Cores group in the **Export ▾** menu: this die's core as 3MF, STL or STEP, or all cores as a 3MF plate, a ZIP of STLs, or one STEP. The other exports contain only the numbered dice.
 
 ![Blank core inside a D20](docs/images/blank-core.png)
+
+### Print supports for resin masters
+**Print Supports** (Dice tab) stands each die on a corner or an edge above a raft, held by thin
+fins, ready to print as a master for molding.
+
+- **Edge fins** run under every edge whose two faces both point down, so they only ever touch edges.
+- **Fins Under Faces Too** adds a fin up the middle of each steep downward face, to hold the far side
+  of big faces. Their contact points skip the numbers, so no support mark lands in an engraving.
+- Each fin stops just short of the die. Small pointed teeth make the contacts, so the supports snap
+  off and leave pinpoints that sand away.
+- Tall fins have arched windows: fins that meet in a ring would otherwise seal a chamber between the
+  die, fins and raft, which traps resin and pulls like a suction cup on every layer.
+- **Stand On** picks a corner or an edge, and the arrows step through which one (each die remembers
+  its own). You can also set the **Height Above Raft**, the **Fin Thickness**, and the **Raft** with
+  its thickness. The raft's sides are sloped so a scraper gets under it.
+- The supports show in the preview; **Show Supports in Preview** hides them while you work.
+- **Export ▾ Print Master** saves the die stood up in print position, joined to its fins and raft as
+  one watertight part resting on the build plate: this die as 3MF or STL, or the whole set as a 3MF
+  plate or a ZIP of STLs. The other exports stay plain.
 
 ### Precise character placement
 Every face has an allowed area: the flat face inset by an edge margin you choose. Labels are

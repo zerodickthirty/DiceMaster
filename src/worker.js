@@ -58,7 +58,7 @@ function build(wasm, settings, font) {
   const ms = performance.now() - t0;
   const { plan } = r;
   return {
-    positions: r.positions, indices: r.indices, triLabel: r.triLabel, core: r.core,
+    positions: r.positions, indices: r.indices, triLabel: r.triLabel, core: r.core, supports: r.supports, master: r.master,
     stats: { ...r.stats, ms },
     warnings: plan.warnings,
     faces: plan.die.faces.map((f) => ({ normal: f.normal, origin: f.origin, u: f.u, v: f.v, flat: f.flat, poly: f.poly })),
@@ -124,12 +124,15 @@ self.onmessage = async (e) => {
           ...res,
           positions: res.positions.slice(), indices: res.indices.slice(), triLabel: res.triLabel.slice(),
           core: res.core ? { ...res.core, positions: res.core.positions.slice(), indices: res.core.indices.slice() } : null,
+          supports: res.supports ? { positions: res.supports.positions.slice(), indices: res.supports.indices.slice() } : null,
+          master: res.master ? { ...res.master, positions: res.master.positions.slice(), indices: res.master.indices.slice() } : null,
           overlays: { regions: res.overlays.regions.slice(), boxes: res.overlays.boxes.slice() },
           stats: { ...res.stats, cached },
         };
         self.postMessage({ id, lane, ok: true, kind: 'die', dieId: job.dieId, setScale, ...extra, ...out },
           [out.positions.buffer, out.indices.buffer, out.triLabel.buffer, out.overlays.regions.buffer, out.overlays.boxes.buffer,
-            ...(out.core ? [out.core.positions.buffer, out.core.indices.buffer] : [])]);
+            ...(out.core ? [out.core.positions.buffer, out.core.indices.buffer] : []),
+            ...(out.supports ? [out.supports.positions.buffer, out.supports.indices.buffer, out.master.positions.buffer, out.master.indices.buffer] : [])]);
       };
       let res = cache.get(key);
       const cached = !!res;

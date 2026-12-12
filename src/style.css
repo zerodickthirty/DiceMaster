@@ -436,3 +436,9 @@ body.page-balance .balance-stage { display: flex; flex-direction: column; positi
 .net-canvas { display: block; width: 100%; height: 100%; }
 #view.net-on { visibility: hidden; }
 body.page-draw .design-view, body.page-draw .net-view, body.page-balance .design-view, body.page-balance .net-view { display: none !important; }
+
+/* Print supports: step through the corners (or edges) the die can stand on. */
+.support-pose { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.support-pose span { min-width: 9em; text-align: center; }
+.support-pose .small-btn { width: 32px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.support-pose .small-btn:hover { border-color: var(--accent); color: var(--accent); }
