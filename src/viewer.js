@@ -36,9 +36,6 @@ export class Viewer {
     this.material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.0, vertexColors: true });
     this.coreMaterial = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.5, metalness: 0.0 });
     this.showCore = false;
-    // Print supports: a pale, slightly see-through resin look.
-    this.supportMaterial = new THREE.MeshStandardMaterial({ color: 0x9fb4c8, roughness: 0.6, metalness: 0.0, transparent: true, opacity: 0.7, depthWrite: false });
-    this.showSupports = true;
     this.bodyColor = new THREE.Color(0xe8e4dc);
     this.inkColor = new THREE.Color(0x1f2a44);
     this.items = new Map(); // dieId -> { group, mesh, geo, wire, faces, triLabel, overlays, radius, label }
@@ -95,13 +92,6 @@ export class Viewer {
   setColor(hex) { this.bodyColor.set(hex); for (const it of this.items.values()) this.applyColors(it); }
   setCoreColor(hex) { this.coreMaterial.color.set(hex); }
 
-  /** Print supports in the preview (they're always in the Print Master export). */
-  setShowSupports(on) {
-    this.showSupports = on;
-    for (const it of this.items.values()) if (it.supportMesh) it.supportMesh.visible = on;
-    this.requestRender?.();
-  }
-
   /** X-ray: die see-through, cores visible inside. */
   setShowCore(on) {
     this.showCore = on;
@@ -152,7 +142,7 @@ export class Viewer {
 
   // ----------------------------------------------------------------- dice --
   /** Add or replace one die's mesh. */
-  setDie(dieId, { positions, indices, triLabel, faces, overlays, core, supports, labels }, name) {
+  setDie(dieId, { positions, indices, triLabel, faces, overlays, core, labels }, name) {
     let it = this.items.get(dieId);
     if (!it) {
       it = { group: new THREE.Group() };
@@ -187,20 +177,6 @@ export class Viewer {
       cg.dispose();
       it.coreMesh.visible = this.showCore;
       it.group.add(it.coreMesh);
-    }
-    // Print supports (fins and raft), drawn where they'd hold the die.
-    if (it.supportMesh) { it.group.remove(it.supportMesh); it.supportMesh.geometry.dispose(); it.supportMesh = null; }
-    if (supports?.positions?.length) {
-      const sg = new THREE.BufferGeometry();
-      sg.setAttribute('position', new THREE.BufferAttribute(supports.positions, 3));
-      sg.setIndex(new THREE.BufferAttribute(supports.indices, 1));
-      it.supportMesh = new THREE.Mesh(toCreasedNormals(sg, Math.PI / 7), this.supportMaterial);
-      sg.dispose();
-      // Leave room for the supports when dice sit side by side.
-      const p = supports.positions;
-      for (let i = 0; i < p.length; i += 3) it.radius = Math.max(it.radius, Math.hypot(p[i], p[i + 1], p[i + 2]));
-      it.supportMesh.visible = this.showSupports;
-      it.group.add(it.supportMesh);
     }
     this.updateWire(it);
     this.setName(it, name);

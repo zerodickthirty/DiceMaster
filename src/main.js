@@ -40,20 +40,20 @@ const BUILTIN_FONTS = [
 // edits `settings`.
 const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
-const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection', 'supportCorner'];
+const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
-const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'showSupports', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, structuredClone(o[k])]));
-const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, drawing: null, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {}, projection: null, supportCorner: 0 });
+const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d10Height: 1.809, d8Height: 1, drawing: null, d4Style: 'vertex', crystalLength: 2.6, crystalTip: 0.5, barrelSides: 6, coinThickness: 0.16, prismHeight: 0.62, labels: null, faceOverrides: {}, overrides: {}, projection: null });
 
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
   Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', finish: 'painted', showOverlay: true, showWire: false,
-    viewMode: 'single', units: 'mm', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, showSupports: true, editScope: 'set', presets: mergePresets([]) });
+    viewMode: 'single', units: 'mm', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set', presets: mergePresets([]) });
   s.dice = STANDARD_SET.map(makeDie);
   s.activeDie = s.dice[s.dice.length - 1].id; // d20
   Object.assign(s, pick(s.dice[s.dice.length - 1], DIE_KEYS));
@@ -68,9 +68,7 @@ function normalize(s) {
   out.pictures ||= {};
   out.glyphs ||= {};
   out.autoLookAtFace ??= true;
-  out.showSupports ??= true;
   out.core = { ...DEFAULT_SETTINGS.core, ...(s.core || {}) };
-  out.supports = { ...DEFAULT_SETTINGS.supports, ...(s.supports || {}) };
   out.faceOverrides ||= {};
   out.presets = mergePresets(out.presets);
   if (!Array.isArray(out.dice) || !out.dice.length) {
@@ -296,66 +294,7 @@ function showStatus() {
     txt += ` · set: ${built.length}/${settings.dice.length} built${bad ? `, ${bad} with problems` : ', all watertight'}`;
   }
   if (r.setScale > 0 && settings.matchSet) txt += ` · set height ${len(r.setScale)}`;
-  const sp = r.stats.supports;
-  if (sp) {
-    const sOk = sp.status === 'NoError';
-    ok = ok && sOk;
-    txt += sOk ? ` · supports: ${sp.fins} fins, ${sp.teeth} contacts, ${len(sp.height)} tall` : ` · supports: mesh problem (${sp.status})`;
-  }
   setStatus(ok ? 'ok' : 'err', txt);
-  showSupportInfo();
-}
-
-/**
- * Print supports: the whole set shares the settings; each die remembers
- * which corner (or edge) it stands on.
- */
-function renderSupportControls(box) {
-  const S = settings.supports;
-  const changed = () => { buildPanel(); rebuild(); };
-  box.append(check(S, 'enabled', {
-    label: 'Add Fin Supports to Masters',
-    hint: 'Shows the supports on the die and adds Print Master to the Export menu: the die stood up in print position, joined to its fins and raft in one file, ready for the slicer. The normal die exports stay plain.',
-    onChange: changed,
-  }));
-  if (!S.enabled) return;
-  const pose = document.createElement('div');
-  pose.className = 'field support-pose';
-  const label = document.createElement('span');
-  label.id = 'supportPose'; label.className = 'small';
-  const prev = document.createElement('button'), next = document.createElement('button');
-  prev.type = next.type = 'button'; prev.className = next.className = 'small-btn';
-  prev.textContent = '‹'; next.textContent = '›';
-  prev.setAttribute('aria-label', 'Previous'); next.setAttribute('aria-label', 'Next');
-  prev.onclick = () => { settings.supportCorner = (settings.supportCorner || 0) - 1; rebuild(); };
-  next.onclick = () => { settings.supportCorner = (settings.supportCorner || 0) + 1; rebuild(); };
-  pose.append(prev, label, next);
-  box.append(
-    seg(S, 'stand', [['corner', 'Corner'], ['edge', 'Edge']], { label: 'Stand On', onChange: () => { settings.supportCorner = 0; changed(); },
-      hint: 'Which part of the die points down at the raft. Standing on a corner gives every face a steep angle, so faces print cleanly; on an edge, the die sits lower. Use the arrows to pick which corner or edge.' }),
-    pose,
-    num(S, 'lift', { label: 'Height Above Raft', min: 2, max: 15, step: 0.5, unit: 'mm', onChange: rebuild,
-      hint: 'From the raft to the die\'s lowest point. More room makes the die easier to cut free; less makes the print shorter.' }),
-    num(S, 'fin', { label: 'Fin Thickness', min: 0.4, max: 2, step: 0.1, unit: 'mm', onChange: rebuild,
-      hint: 'Fins are thin walls standing under the die. Thicker fins are stiffer; the contact points stay small either way.' }),
-    check(S, 'faceFins', { label: 'Fins Under Faces Too', onChange: rebuild,
-      hint: 'Edge fins only touch edges. Face fins also run up the middle of each steep downward face, to hold the far side of big faces. Their contact points skip the numbers, so no mark lands in an engraving.' }),
-    check(S, 'raft', { label: 'Raft', onChange: changed,
-      hint: 'A plate under the fins with sloped sides, for a firm hold on the build plate and an edge to get a scraper under.' }),
-    ...(S.raft ? [num(S, 'raftThickness', { label: 'Raft Thickness', min: 0.4, max: 4, step: 0.1, unit: 'mm', onChange: rebuild })] : []),
-    check(settings, 'showSupports', { label: 'Show Supports in Preview', onChange: () => { viewer.setShowSupports(settings.showSupports !== false); save(); },
-      hint: 'Hide the fins while you work on the die; they still go into the Print Master export.' }),
-  );
-  box.append(Object.assign(document.createElement('p'), { className: 'muted small',
-    textContent: 'Each fin stops short of the die; small pointed teeth make the contacts, so supports snap off and leave pinpoints that sand away. Export the master from Export ▾ Print Master.' }));
-  showSupportInfo();
-}
-function showSupportInfo() {
-  const el = document.getElementById('supportPose');
-  if (!el) return;
-  const sp = results.get(settings.activeDie)?.stats?.supports;
-  const what = settings.supports.stand === 'edge' ? 'Edge' : 'Corner';
-  el.textContent = sp ? `${what} ${sp.corner + 1} of ${sp.count}` : `${what} …`;
 }
 
 // --------------------------------------------------------------- dice set ----
@@ -627,7 +566,6 @@ viewer.setBanana(!!settings.showBanana);
 viewer.setOverlays(settings.showOverlay);
 viewer.setCoreColor(settings.coreColor || '#d9a441');
 viewer.setShowCore(!!(settings.showCore && settings.core?.enabled));
-viewer.setShowSupports(settings.showSupports !== false);
 viewer.setOrder(settings.dice.map((d) => d.id));
 viewer.setActive(settings.activeDie);
 viewer.setMode(settings.viewMode);
@@ -851,7 +789,6 @@ function buildPanel() {
         settings.size = DICE[settings.type].defaultSize;
         settings.labels = null;
         settings.faceOverrides = {};
-        settings.supportCorner = 0; // corners belong to the old shape
         selectFace(null);
         fitNext = settings.viewMode !== 'set';
         syncActive();
@@ -1009,10 +946,6 @@ function buildPanel() {
   bFace.innerHTML = '<div id="faceChips" class="chips"></div><button type="button" id="resetFaces" class="link">Reset All Face Edits</button>';
   $('#resetFaces', bFace).onclick = () => { settings.labels = null; settings.faceOverrides = {}; selectFace(null); rebuild(); };
 
-  // ------------------------------------------------------------- Supports --
-  const [dSup, bSup] = section('Print supports', !!settings.supports.enabled, 'Fin supports for printing a master in resin: the die stands on a corner or edge above a raft, held by thin fins.');
-  renderSupportControls(bSup);
-
   // --------------------------------------------------------------- Cores --
   const [dCore, bCore] = section('Blank cores', !!settings.core.enabled);
   const coreChanged = () => { viewer.setShowCore(!!(settings.showCore && settings.core.enabled)); rebuild(); };
@@ -1034,7 +967,7 @@ function buildPanel() {
 
 
   const groups = {
-    dice: [dSet, dDie, dEdge, dPre, dSup, dCore],
+    dice: [dSet, dDie, dEdge, dPre, dCore],
     numbers: [dTxt, dLay, dFace, dGly, dImg],
     surface: [dEng, dBorder, dGfx],
   };
@@ -1563,26 +1496,6 @@ function renderExportButtons() {
   const set = settings.dice.length > 1;
   $('#exportSet').hidden = !set;
   $('#emDieHead').textContent = set ? `This Die (${dieName(activeEntry())})` : 'This Die';
-  const masters = $('#exportMasters');
-  masters.hidden = !settings.supports?.enabled;
-  masters.innerHTML = '';
-  if (settings.supports?.enabled) {
-    masters.innerHTML = '<div class="em-head">Print Master (With Supports)</div>';
-    const addM = (text, fn, title) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = text;
-      if (title) b.title = title;
-      b.onclick = () => { closeExportMenu(); fn(); };
-      masters.append(b);
-    };
-    const tip = 'The die stood up in print position on its fins and raft, as one watertight part, resting on the build plate.';
-    addM(set ? `Master 3MF (${dieName(activeEntry())})` : 'Master 3MF', () => exportMaster('3mf'), tip);
-    addM(set ? `Master STL (${dieName(activeEntry())})` : 'Master STL', () => exportMaster('stl'), tip);
-    if (set) {
-      addM('All Masters 3MF Plate', () => exportMasters('3mf'));
-      addM('All Masters STLs (.zip)', () => exportMasters('stl'));
-    }
-  }
   const cores = $('#exportCores');
   cores.hidden = !settings.core?.enabled;
   cores.innerHTML = '';
@@ -2392,25 +2305,6 @@ $('#exportSetStl').onclick = async () => {
     showStatus();
   } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
 };
-
-// --------------------------------------------------------- master exports --
-const masterOf = (m, name) => ({ name: `${name}-master`, positions: m.master.positions, indices: m.master.indices });
-async function exportMaster(kind) {
-  if (!lastResult?.master) { setStatus('err', 'No master yet: wait for the build to finish.'); return; }
-  const part = masterOf(lastResult, baseName());
-  if (kind === 'stl') download(toSTL(part.positions, part.indices), `${part.name}.stl`);
-  else download(to3MF(part.positions, part.indices, part.name), `${part.name}.3mf`);
-}
-async function exportMasters(kind) {
-  try {
-    const parts = (await setMeshes()).filter((m) => m.master).map((m) => masterOf(m, m.name));
-    if (!parts.length) throw new Error('no masters built');
-    const base = `${slug(settings.projectName)}-masters`;
-    if (kind === 'stl') download(await stlZip(parts), `${base}-stl.zip`);
-    else download(to3MFMulti(plateLayout(parts)), `${base}.3mf`);
-    showStatus();
-  } catch (err) { setStatus('err', `Export failed: ${err.message}`); }
-}
 
 // ----------------------------------------------------------- core exports --
 const coreOf = (m, name) => ({ name: `${name}-core`, positions: m.core.positions, indices: m.core.indices });
