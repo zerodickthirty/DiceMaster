@@ -215,6 +215,9 @@ then sand the faces flat. The bumpers take the support marks and the resin round
 come out crisp. Numbers that reach an edge are cut cleanly through the bead. The normal exports
 include the bumpers. Bumpers can be switched on for the whole set or for one die, but the height is
 one setting for the whole set, so every die sands down by the same amount.
+To see the dice as they will look after sanding, turn off **Show bumpers** in ⚙ Preferences. The
+preview then leaves the bumpers out, but every export (STL, 3MF, STEP and the whole-set exports)
+still includes them. This is one setting for the whole set.
 
 ### Engraving styles, borders and chamfers
 - **Solid:** the usual engraving, with a flat floor (or a flat top when embossed).

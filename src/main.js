@@ -43,7 +43,7 @@ const IMAGES_KEY = 'dicemaster.images.v1';
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
 const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer', 'bumpers'];
-const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
+const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'showBumpers', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
 const newId = () => `die${Math.random().toString(36).slice(2, 9)}`;
@@ -53,7 +53,7 @@ const makeDie = (type) => ({ id: newId(), type, size: DICE[type].defaultSize, d1
 function freshSettings() {
   const s = structuredClone(DEFAULT_SETTINGS);
   Object.assign(s, { fontKey: 'roboto-condensed', color: '#e8e4dc', ink: '#1f2a44', finish: 'painted', showOverlay: true, showWire: false,
-    viewMode: 'single', units: 'mm', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, editScope: 'set', presets: mergePresets([]) });
+    viewMode: 'single', units: 'mm', matchSet: false, projectName: 'My dice set', autoLookAtFace: true, showBumpers: true, editScope: 'set', presets: mergePresets([]) });
   s.dice = STANDARD_SET.map(makeDie);
   s.activeDie = s.dice[s.dice.length - 1].id; // d20
   Object.assign(s, pick(s.dice[s.dice.length - 1], DIE_KEYS));
@@ -68,6 +68,7 @@ function normalize(s) {
   out.pictures ||= {};
   out.glyphs ||= {};
   out.autoLookAtFace ??= true;
+  out.showBumpers ??= true;
   out.core = { ...DEFAULT_SETTINGS.core, ...(s.core || {}) };
   out.faceOverrides ||= {};
   out.presets = mergePresets(out.presets);
@@ -176,6 +177,15 @@ function dieSettings(entry, src = settings) {
   if (own.drawing) { const { draft: _d, ...applied } = own.drawing; own.drawing = drawingHas(applied) ? applied : null; }
   return { ...shared, ...ovRest, ...own, layout: { ...shared.layout, ...(ovLayout || {}) }, faceOverrides: own.faceOverrides || {} };
 }
+/** What the preview builds: bumpers are left off while hidden (exports still get them). */
+function previewSettings(entry, src = settings) {
+  const s = dieSettings(entry, src);
+  if (settings.showBumpers === false) s.bumpers = false; // the current choice, also for Balance page snapshots
+  return s;
+}
+/** Does a die get bumpers in its exported file? */
+const hasBumpers = (entry) => { const s = dieSettings(entry); return !!s.bumpers && s.edges === 'sharp'; };
+const bumpersHidden = () => settings.showBumpers === false && settings.dice.some(hasBumpers);
 
 // --------------------------------------------------------------- worker ----
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -202,7 +212,7 @@ function requestBuild({ all = false } = {}) {
     return Promise.resolve(false);
   }
   const id = ++reqId;
-  const jobs = settings.dice.map((d) => ({ dieId: d.id, fontKey: fontKeyOf(d), settings: dieSettings(d) }));
+  const jobs = settings.dice.map((d) => ({ dieId: d.id, fontKey: fontKeyOf(d), settings: previewSettings(d) }));
   const buildAll = all || settings.viewMode === 'set' || page === 'balance';
   // Active die first, so the one being edited appears first.
   const build = buildAll
@@ -223,6 +233,7 @@ function rebuild() { save(); clearTimeout(debounce); debounce = setTimeout(reque
 worker.onmessage = (e) => {
   const r = e.data;
   if (r.lane === 'compare') { balancePage?.onCompareMessage(r); return; }
+  if (r.lane === 'export') { onExportMessage(r); return; }
   if (!r.ok) {
     doneWaiters.get(r.id)?.(false); doneWaiters.delete(r.id);
     if (r.id === reqId) setStatus('err', r.error);
@@ -296,6 +307,7 @@ function showStatus() {
   }
   if (r.setScale > 0 && settings.matchSet) txt += ` · set height ${len(r.setScale)}`;
   if (r.stats.bumpers) txt += ` · bumpers ${len(r.stats.bumpers.size)}`;
+  else if (settings.showBumpers === false && hasBumpers(activeEntry())) txt += ' · bumpers hidden (still exported)';
   setStatus(ok ? 'ok' : 'err', txt);
 }
 
@@ -433,7 +445,7 @@ async function deflate(text, mode) {
 async function shareLink() {
   syncActive();
   const snap = JSON.parse(JSON.stringify(settings));
-  for (const k of ['presets', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'editScope', 'autoLookAtFace']) delete snap[k];
+  for (const k of ['presets', 'showOverlay', 'showWire', 'showBanana', 'showCore', 'editScope', 'autoLookAtFace', 'showBumpers']) delete snap[k];
   // Only the images actually in use.
   const used = new Set();
   const scan = (o) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'graphic' && typeof v === 'string') used.add(v); else scan(v); } };
@@ -818,6 +830,7 @@ function buildPanel() {
   if (bumpersInSet) {
     bEdge.append(num(settings, 'bumperSize', { label: 'Bumper Height (Whole Set)', min: 0.2, max: 1, step: 0.05, unit: 'mm', onChange: () => rebuild(),
       hint: 'How far the beads stand out from the faces on every die with bumpers, which is also how much you sand off. Bigger bumpers protect the edges better; smaller ones are quicker to sand. The same on every die, so a set sands down evenly.' }));
+    if (settings.showBumpers === false) bEdge.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Bumpers are hidden in the preview (⚙ Preferences) but still in exported files.' }));
   }
   if (S.edges === 'chamfer') {
     bEdge.append(num(S, 'chamfer', { label: 'Chamfer size', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange,
@@ -1615,6 +1628,8 @@ function renderPrefs() {
       hint: 'Lays an 18 cm banana under the dice in the Whole Set view, so you can see how big they really are. It also appears in pictures of the set.' }),
     check(settings, 'autoLookAtFace', { label: 'Turn to a face when selected', onChange: () => save(),
       hint: 'Selecting a face (chips or clicking the die) turns the view to look straight at it, numbers upright.' }),
+    check(settings, 'showBumpers', { label: 'Show bumpers', onChange: () => { save(); buildPanel(); rebuild(); },
+      hint: 'Off: the preview shows each die as it will be once the bumpers are sanded off. Exported files (STL, 3MF, STEP, whole-set exports) always include the bumpers.' }),
     check(settings, 'showWire', { label: 'Show wireframe', onChange: () => { viewer.setWireframe(settings.showWire); save(); } }),
     Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'These only change how the preview looks. Lengths: use the mm | in switch.' }),
   );
@@ -2236,8 +2251,41 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const baseName = () => `${slug(settings.projectName)}-${dieName(activeEntry()).replace(/%/g, 'Pct').replace(/[^a-z0-9]+/gi, '')}-${settings.size}mm`;
-$('#exportStl').onclick = () => lastResult && download(toSTL(lastResult.positions, lastResult.indices), `${baseName()}.stl`);
-$('#export3mf').onclick = () => lastResult && download(to3MF(lastResult.positions, lastResult.indices, baseName()), `${baseName()}.3mf`);
+// While bumpers are hidden the preview is built without them; exports ask the
+// worker for the full dice on their own lane (cached, so repeats are quick).
+let exportReq = null; // { id, results, resolve, reject }
+let exportId = 0;      // own counter: the main lane's reqId marks stale previews
+function onExportMessage(r) {
+  const q = exportReq;
+  if (!q || r.id !== q.id) return;
+  if (!r.ok) { exportReq = null; q.reject(new Error(r.error)); return; }
+  if (r.kind === 'done') { exportReq = null; q.resolve(q.results); return; }
+  if (!r.coarse) q.results.set(r.dieId, r);
+}
+/** Meshes to export for these dice: with bumpers, even when the preview hides them. */
+async function exportResults(ids) {
+  syncActive();
+  const need = settings.showBumpers === false && ids.some((id) => hasBumpers(settings.dice.find((d) => d.id === id)));
+  if (!need) return new Map(ids.map((id) => [id, results.get(id) || (id === settings.activeDie ? lastResult : null)]));
+  exportReq?.reject(new Error('superseded'));
+  const id = ++exportId;
+  const jobs = settings.dice.map((d) => ({ dieId: d.id, fontKey: fontKeyOf(d), settings: dieSettings(d) }));
+  const msg = { id, lane: 'export', jobs, build: ids, fontBuffers: {}, matchSet: settings.matchSet };
+  for (const k of new Set(jobs.map((j) => j.fontKey))) if (!sentFonts.has(k) && fontBuffers.has(k)) { msg.fontBuffers[k] = fontBuffers.get(k).slice(0); sentFonts.add(k); }
+  setStatus('busy', `Adding bumpers for export${ids.length > 1 ? ` (${ids.length} dice)` : ''}…`);
+  const p = new Promise((resolve, reject) => { exportReq = { id, results: new Map(), resolve, reject }; });
+  worker.postMessage(msg);
+  const out = await p;
+  showStatus();
+  return out;
+}
+async function activeExport() {
+  if (!lastResult) return null;
+  try { return (await exportResults([settings.activeDie])).get(settings.activeDie) || null; }
+  catch (err) { if (err.message !== 'superseded') setStatus('err', `Export failed: ${err.message}`); return null; }
+}
+$('#exportStl').onclick = async () => { const r = await activeExport(); if (r) download(toSTL(r.positions, r.indices), `${baseName()}.stl`); };
+$('#export3mf').onclick = async () => { const r = await activeExport(); if (r) download(to3MF(r.positions, r.indices, baseName()), `${baseName()}.3mf`); };
 
 /** Build anything not yet built, then hand back every die's mesh. */
 async function setMeshes() {
@@ -2246,7 +2294,8 @@ async function setMeshes() {
     const ok = await requestBuild({ all: true });
     if (!ok) throw new Error('build failed');
   }
-  return settings.dice.map((d) => ({ name: `${dieName(d).replace(/%/g, 'Pct')}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9-]+/gi, ''), ...results.get(d.id) }));
+  const full = await exportResults(settings.dice.map((d) => d.id));
+  return settings.dice.map((d) => ({ name: `${dieName(d).replace(/%/g, 'Pct')}-${d.id === settings.activeDie ? settings.size : d.size}mm`.replace(/[^a-z0-9-]+/gi, ''), ...(full.get(d.id) || results.get(d.id)) }));
 }
 /** STEP is written on the main thread; give the status a frame to paint first. */
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -2296,10 +2345,11 @@ async function exportPicture() {
   }
 }
 $('#exportStep').onclick = async () => {
-  if (!lastResult) return;
+  const r = await activeExport();
+  if (!r) return;
   setStatus('busy', 'Writing STEP…');
   await nextFrame();
-  download(toSTEP([{ name: baseName(), positions: lastResult.positions, indices: lastResult.indices }], { name: baseName() }), `${baseName()}.step`);
+  download(toSTEP([{ name: baseName(), positions: r.positions, indices: r.indices }], { name: baseName() }), `${baseName()}.step`);
   showStatus();
 };
 $('#exportSetStep').onclick = async () => {
@@ -2719,7 +2769,7 @@ window.addEventListener('offline', () => setStatus('ok', 'You\'re offline. Every
 balancePage = createBalancePage({
   get settings() { return settings; },
   get page() { return page; },
-  results, history, worker, fontBuffers, sentFonts, buildPanel, rebuild, syncActive, dieName, dieSettings, normalize, loadFont, download, slug, setStatus, escapeHtml, check, inches, lenRange, smallLen,
+  results, history, worker, fontBuffers, sentFonts, buildPanel, rebuild, syncActive, dieName, dieSettings: previewSettings, normalize, loadFont, download, slug, setStatus, escapeHtml, check, inches, lenRange, smallLen,
 });
 
 /** Style Presets section, made on first use (the panel can be built early in startup). */
