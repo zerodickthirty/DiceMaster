@@ -42,7 +42,7 @@ const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
-const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer'];
+const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer', 'bumpers', 'bumperSize'];
 const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
@@ -294,6 +294,7 @@ function showStatus() {
     txt += ` · set: ${built.length}/${settings.dice.length} built${bad ? `, ${bad} with problems` : ', all watertight'}`;
   }
   if (r.setScale > 0 && settings.matchSet) txt += ` · set height ${len(r.setScale)}`;
+  if (r.stats.bumpers) txt += ` · bumpers ${len(r.stats.bumpers.size)}`;
   setStatus(ok ? 'ok' : 'err', txt);
 }
 
@@ -801,6 +802,14 @@ function buildPanel() {
   );
   bEdge.append(seg(S, 'edges', [['sharp', 'Sharp'], ['rounded', 'Rounded'], ['chamfer', 'Chamfered']], {
     label: 'Edges', onChange: () => { buildPanel(); rebuild(); } }));
+  if (S.edges === 'sharp') {
+    bEdge.append(check(S, 'bumpers', {
+      label: 'Bumpers', onChange: () => { buildPanel(); rebuild(); },
+      hint: 'A thin rounded bead along every edge, standing out from the faces, with a small cap where beads meet at a corner. Print the master with its supports on the bumpers, then sand the faces flat: the bumpers take the support marks and the resin rounding, and the edges come out crisp.',
+    }));
+    if (S.bumpers) bEdge.append(num(S, 'bumperSize', { label: 'Bumper Size', min: 0.2, max: 1, step: 0.05, unit: 'mm', onChange,
+      hint: 'How far each bead stands out from the faces, which is also how much you sand off. Bigger bumpers protect the edges better; smaller ones are quicker to sand.' }));
+  }
   if (S.edges === 'chamfer') {
     bEdge.append(num(S, 'chamfer', { label: 'Chamfer size', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange,
       hint: 'Width of the 45°-style bevel on each face along every edge. Faces stay flat and in place; margins are measured from where the bevel starts.' }));

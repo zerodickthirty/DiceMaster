@@ -208,6 +208,13 @@ with adjustable depth or height.
 
 ![Edges and emboss](docs/images/edges-emboss.png)
 
+**Bumpers** (with sharp edges, in the Edges section) are for printing a master you'll sand and mold.
+They add a thin rounded bead along every edge, standing **Bumper Size** (0.4 mm by default) out from
+the faces, with a small cap where beads meet at a corner. Put your slicer supports on the bumpers,
+then sand the faces flat. The bumpers take the support marks and the resin rounding, and the edges
+come out crisp. Numbers that reach an edge are cut cleanly through the bead. The normal exports
+include the bumpers.
+
 ### Engraving styles, borders and chamfers
 - **Solid:** the usual engraving, with a flat floor (or a flat top when embossed).
 - **V-groove:** the walls slope at an angle you choose until they meet, like a chisel or V-bit. Wide strokes go deeper and thin strokes stay shallow, capped at the depth.

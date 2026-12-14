@@ -812,4 +812,32 @@ test('roll odds: fair die is even; a heavy face makes its opposite number likeli
   assert.equal(o4.reduce((a, b) => (b.p > a.p ? b : a)).name, '1');
 });
 
+test('bumpers: a bead on every edge, exactly as proud as set, on every die', () => {
+  for (const type of ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd4crystal', 'dbarrel']) {
+    for (const size of [0.3, 0.4, 0.7]) {
+      const st = settingsFor(type, {}, { edges: 'sharp', bumpers: true, bumperSize: size });
+      const r = buildDieMesh(wasm, st, font);
+      assert.equal(r.stats.status, 'NoError', `${type} ${size}`);
+      assert.equal(r.stats.genus, 0, `${type} ${size}: no holes or pockets`);
+      assert.equal(r.stats.bumpers.size, size);
+      // How far the mesh stands outside the die's faces: the bead, no more.
+      const faces = r.plan.die.faces.map((f) => ({ n: f.normal, d: f.normal[0] * f.origin[0] + f.normal[1] * f.origin[1] + f.normal[2] * f.origin[2] }));
+      let out = 0;
+      for (let i = 0; i < r.positions.length; i += 3) {
+        const p = [r.positions[i], r.positions[i + 1], r.positions[i + 2]];
+        out = Math.max(out, Math.max(...faces.map(({ n, d }) => n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d)));
+      }
+      assert.ok(out <= size + 1e-6 && out > size * 0.9, `${type} ${size}: stands ${out.toFixed(3)} mm proud`);
+    }
+  }
+});
+
+test('bumpers: only on sharp edges, and off by default', () => {
+  const plain = buildDieMesh(wasm, settingsFor('d20', {}, { edges: 'sharp' }), font);
+  assert.equal(plain.stats.bumpers, undefined);
+  const rounded = buildDieMesh(wasm, settingsFor('d20', {}, { edges: 'rounded', bumpers: true }), font);
+  assert.equal(rounded.stats.bumpers, undefined);
+  assert.ok(rounded.plan.warnings.some((w) => /Bumpers skipped/.test(w)));
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

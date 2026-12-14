@@ -35,6 +35,8 @@ export const DEFAULT_SETTINGS = {
   vAngle: 30,            // degrees from vertical, each V-groove wall
   outlineWidth: 0.45,    // mm line width of outline (hollow) characters
   balance: false,        // vary depth per face so every face removes the same volume
+  bumpers: false,        // a bead along every (sharp) edge, sanded off after printing
+  bumperSize: 0.4,       // mm the bead stands proud of the faces
   border: 'none',        // 'none' | 'line' | 'double': ring around each face
   borderWidth: 0.3,      // mm line width (stroke)
   borderGap: 0.3,        // mm between the two lines of a double border
@@ -277,6 +279,50 @@ export function rollOdds(die, settings, names, fairCom, com) {
   const fair = share(fairCom), now = share(com);
   if (!fair || !now) return null;
   return [...fair.keys()].map((name) => ({ name, fair: fair.get(name), p: now.get(name) }));
+}
+
+/**
+ * Bumper beads: for each edge of the die's sharp shape, the points of a
+ * capsule of radius r around it (two sphere caps; their hull is the bead).
+ * Beads meet in rounded nubs at the corners.
+ */
+export function bumperBeads(die, r, segs = 16) {
+  const key = (p) => p.map((x) => Math.round(x * 1e4)).join(',');
+  const seen = new Set(), out = [];
+  // Points on a sphere of radius r (latitude rings plus poles).
+  const ball = [];
+  const rings = Math.max(3, segs >> 1);
+  for (let i = 1; i < rings; i++) {
+    const th = (Math.PI * i) / rings;
+    for (let j = 0; j < segs; j++) {
+      const ph = (2 * Math.PI * j) / segs;
+      ball.push([r * Math.sin(th) * Math.cos(ph), r * Math.sin(th) * Math.sin(ph), r * Math.cos(th)]);
+    }
+  }
+  ball.push([0, 0, r], [0, 0, -r]);
+  const edges = [], around = new Map(); // corner key -> { p, dirs }
+  for (const f of die.faces) {
+    const vs = f.verts3 || [];
+    for (let i = 0; i < vs.length; i++) {
+      const a = vs[i], b = vs[(i + 1) % vs.length];
+      const ka = key(a), kb = key(b), k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      edges.push([a, b]);
+      for (const [p, q, kp] of [[a, b, ka], [b, a, kb]]) {
+        if (!around.has(kp)) around.set(kp, { p, ends: [] });
+        const d = v3.sub(q, p), l = v3.len(d);
+        // A short way along the edge (never past its middle).
+        around.get(kp).ends.push(v3.add(p, v3.mul(d, Math.min(3 * r, l / 2) / l)));
+      }
+    }
+  }
+  for (const [a, b] of edges) out.push([...ball.map((q) => v3.add(a, q)), ...ball.map((q) => v3.add(b, q))]);
+  // Corner caps: where beads meet at a sharp corner they can enclose a tiny
+  // pocket of air against the die. One convex cap over each corner's bead
+  // ends fills it (it stands no prouder than the beads).
+  for (const { p, ends } of around.values()) out.push([p, ...ends].flatMap((c) => ball.map((q) => v3.add(c, q))));
+  return out;
 }
 
 /** Core geometry for a die: how far in it sits (t) and its edge radius. */
@@ -647,6 +693,32 @@ export function buildDieMesh(wasm, settings, font) {
     } else {
       body = keep(Manifold.hull(die.bodyVerts || die.verts));
     }
+    // Bumpers: a rounded bead along every edge, standing `bumperSize` proud
+    // of the faces. Printed with the master and sanded flush, they take the
+    // support scars and resin rounding instead of the edges, which come out
+    // crisp. Added before the numbers are cut, so a cut reaching an edge
+    // goes through the bead too.
+    plan.bumpers = null;
+    if (settings.bumpers) {
+      if (settings.edges !== 'sharp' || die.rounding > 1e-4) {
+        plan.warnings.push('Bumpers skipped: they are for sharp edges. Set Edges to Sharp to add them.');
+      } else {
+        const r = Math.max(0.1, Math.min(1, Number(settings.bumperSize) || 0.4));
+        const beads = bumperBeads(die, r).map((pts) => keep(Manifold.hull(pts)));
+        if (beads.length) {
+          // Beads meeting the die at a very sharp corner can trap a sliver of
+          // air; keeping only the outer shell fills any such pocket.
+          body = keep(Manifold.union([body, ...beads]));
+          const shells = body.decompose();
+          if (shells.length > 1) {
+            const outer = shells.reduce((a, b) => (b.volume() > a.volume() ? b : a));
+            for (const sh of shells) if (sh !== outer) sh.delete();
+            body = keep(outer);
+          } else shells.forEach((sh) => sh.delete());
+          plan.bumpers = { count: beads.length, size: r };
+        }
+      }
+    }
     // Tag the body so triangles can be traced back after booleans.
     body = keep(body.asOriginal());
     const bodyId = body.originalID();
@@ -656,7 +728,8 @@ export function buildDieMesh(wasm, settings, font) {
     const engrave = settings.style !== 'emboss';
     const depth = Math.max(0.05, settings.depth);
     const draft = (Math.max(0, Math.min(60, settings.draftAngle || 0)) * Math.PI) / 180;
-    const over = 0.5;
+    // Cutters reach this far past the surface; above any bumper bead too.
+    const over = 0.5 + (plan.bumpers ? plan.bumpers.size : 0);
     // Engrave: cutter from the floor (-depth) up through the surface into
     // air (+over). Emboss: from the top (+depth) down into the body
     // (-over). With draft, the narrow end is the floor/top and the outline
@@ -898,6 +971,7 @@ export function buildDieMesh(wasm, settings, font) {
       depths: plan.balance,
       odds: rollOdds(die, settings, plan.faceNames, bodyCom, com),
     };
+    if (plan.bumpers) stats.bumpers = plan.bumpers;
     return {
       positions: mesh.vertProperties.slice(), // numProp is 3: plain xyz
       indices: mesh.triVerts.slice(),
