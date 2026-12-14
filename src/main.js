@@ -42,7 +42,7 @@ const STORAGE_KEY = 'dicemaster.settings.v1';
 const IMAGES_KEY = 'dicemaster.images.v1';
 const DIE_KEYS = ['type', 'size', 'd10Height', 'd8Height', 'drawing', 'd4Style', 'crystalLength', 'crystalTip', 'barrelSides', 'coinThickness', 'prismHeight', 'labels', 'faceOverrides', 'overrides', 'projection'];
 // Shared settings a single die may override ("This Die" editing scope).
-const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer', 'bumpers', 'bumperSize'];
+const OVERRIDABLE = ['fontKey', 'style', 'depth', 'draftAngle', 'tracking', 'kerning', 'strokeAdjust', 'engraveStyle', 'vAngle', 'outlineWidth', 'border', 'borderWidth', 'borderGap', 'borderInset', 'borderClearance', 'balance', 'edges', 'rounding', 'chamfer', 'bumpers'];
 const UI_KEYS = ['units', 'fontKey', 'panelTab', 'presets', 'pictureWidth', 'pictureBg', 'pictureShape', 'pictureNames', 'editScope', 'color', 'ink', 'coreColor', 'showOverlay', 'showWire', 'finish', 'showBanana', 'showCore', 'autoLookAtFace', 'dice', 'activeDie', 'viewMode', 'matchSet', 'projectName'];
 const STANDARD_SET = ['d4', 'd6', 'd8', 'd10', 'd00', 'd12', 'd20'];
 
@@ -169,7 +169,8 @@ function dieSettings(entry, src = settings) {
   const own = src === settings && entry.id === settings.activeDie ? pick(settings, DIE_KEYS) : pick(entry, DIE_KEYS);
   const ov = own.overrides || {};
   // The upright marker is set for the whole set; older projects may have per-die values.
-  const { layout: ovLayout, fontKey: _f, orientationMark: _m, orientationMarkOn: _mo, ...ovRest } = ov;
+  // Bumper height is one value for the whole set too.
+  const { layout: ovLayout, fontKey: _f, orientationMark: _m, orientationMarkOn: _mo, bumperSize: _b, ...ovRest } = ov;
   delete own.overrides;
   // The Draw page's draft stays out of builds: only what was applied is engraved.
   if (own.drawing) { const { draft: _d, ...applied } = own.drawing; own.drawing = drawingHas(applied) ? applied : null; }
@@ -807,8 +808,16 @@ function buildPanel() {
       label: 'Bumpers', onChange: () => { buildPanel(); rebuild(); },
       hint: 'A thin rounded bead along every edge, standing out from the faces, with a small cap where beads meet at a corner. Print the master with its supports on the bumpers, then sand the faces flat: the bumpers take the support marks and the resin rounding, and the edges come out crisp.',
     }));
-    if (S.bumpers) bEdge.append(num(S, 'bumperSize', { label: 'Bumper Size', min: 0.2, max: 1, step: 0.05, unit: 'mm', onChange,
-      hint: 'How far each bead stands out from the faces, which is also how much you sand off. Bigger bumpers protect the edges better; smaller ones are quicker to sand.' }));
+  }
+  // One height for every die that has bumpers, shown while any of them does.
+  const bumpersInSet = settings.dice.some((d) => {
+    if (d.id === settings.activeDie) return S.bumpers && S.edges === 'sharp';
+    const o = overridesOf(d);
+    return (o.bumpers ?? settings.bumpers) && (o.edges ?? settings.edges) === 'sharp';
+  });
+  if (bumpersInSet) {
+    bEdge.append(num(settings, 'bumperSize', { label: 'Bumper Height (Whole Set)', min: 0.2, max: 1, step: 0.05, unit: 'mm', onChange: () => rebuild(),
+      hint: 'How far the beads stand out from the faces on every die with bumpers, which is also how much you sand off. Bigger bumpers protect the edges better; smaller ones are quicker to sand. The same on every die, so a set sands down evenly.' }));
   }
   if (S.edges === 'chamfer') {
     bEdge.append(num(S, 'chamfer', { label: 'Chamfer size', min: 0.1, max: 3, step: 0.05, unit: 'mm', onChange,

@@ -209,11 +209,12 @@ with adjustable depth or height.
 ![Edges and emboss](docs/images/edges-emboss.png)
 
 **Bumpers** (with sharp edges, in the Edges section) are for printing a master you'll sand and mold.
-They add a thin rounded bead along every edge, standing **Bumper Size** (0.4 mm by default) out from
+They add a thin rounded bead along every edge, standing **Bumper Height** (0.4 mm by default) out from
 the faces, with a small cap where beads meet at a corner. Put your slicer supports on the bumpers,
 then sand the faces flat. The bumpers take the support marks and the resin rounding, and the edges
 come out crisp. Numbers that reach an edge are cut cleanly through the bead. The normal exports
-include the bumpers.
+include the bumpers. Bumpers can be switched on for the whole set or for one die, but the height is
+one setting for the whole set, so every die sands down by the same amount.
 
 ### Engraving styles, borders and chamfers
 - **Solid:** the usual engraving, with a flat floor (or a flat top when embossed).
