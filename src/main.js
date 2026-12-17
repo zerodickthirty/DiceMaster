@@ -598,6 +598,7 @@ function setDesignView(v) {
   $('#netView').hidden = v !== 'net';
   for (const b of document.querySelectorAll('#designView button')) { const on = b.dataset.dv === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   refreshNet();
+  updateScaleNote();
 }
 function refreshNet() {
   if (designView !== 'net' || !lastResult) return;
@@ -610,8 +611,31 @@ function refreshNet() {
   let leftInset = 0;
   if (!pop.hidden && innerWidth > 800) { const pr = pop.getBoundingClientRect(); if (pr.width && pr.left < stageBox.left + stageBox.width / 2) leftInset = pr.right - stageBox.left + 8; }
   netView.update({ result: lastResult, color: settings.color, ink: settings.ink || '#1f2a44', selected: selectedFace, overlays: !!settings.showOverlay, leftInset });
+  updateScaleNote();
 }
 for (const b of document.querySelectorAll('#designView button')) b.onclick = () => setDesignView(b.dataset.dv);
+
+// The note under the title gives the view's real scale, drafting style:
+// on-screen size against true size, taking a CSS pixel as 1/96 inch (real
+// screens differ, so it's approximate).
+let px3d = 0;
+const MM_PER_CSS_PX = 25.4 / 96;
+function scaleText(s) {
+  if (!(s > 0)) return '';
+  const r = (x) => (x >= 10 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ''));
+  return s >= 0.95 ? `${r(s)}:1` : `1:${r(1 / s)}`;
+}
+function updateScaleNote() {
+  const el = $('#sheetNote');
+  if (!el) return;
+  const onDesign = !document.body.classList.contains('page-draw') && !document.body.classList.contains('page-balance');
+  const px = !onDesign ? 0 : designView === 'net' ? netView?.pxPerMm || 0 : px3d;
+  const txt = scaleText(px * MM_PER_CSS_PX);
+  el.textContent = txt ? `Dice design \u00b7 scale \u2248 ${txt}` : 'Dice design';
+}
+viewer.onScale = (px) => { px3d = px; if (designView !== 'net') updateScaleNote(); };
+new MutationObserver(updateScaleNote).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+addEventListener('resize', () => setTimeout(updateScaleNote, 50));
 
 // Dragging numbers on the selected face: stored as an offset from the
 // automatic position (faceOverrides[face].nudge[k]); the build keeps it

@@ -195,6 +195,8 @@ export function createNetView(host, { onSelect, onLabelDrag } = {}) {
       state = { ...state, ...next }; draw();
     },
     resize() { netKey = ''; draw(); },
+    /** CSS px per mm of the drawn net (0 before the first draw). */
+    get pxPerMm() { return view?.k || 0; },
     /** Where a point on a face (face coordinates, mm) is on screen, or null. */
     toScreen(face, q) { const M = view?.P(face); if (!M) return null; const r = canvas.getBoundingClientRect(); const [x, y] = ap(M, q); return [r.left + x, r.top + y]; },
   };

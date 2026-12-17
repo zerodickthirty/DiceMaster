@@ -70,9 +70,16 @@ export class Viewer {
       if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) this.pick(e);
       down = null;
     });
+    this.onScale = null; // (CSS px per mm at the orbit center) when the zoom changes
+    let lastPx = 0;
     const loop = () => {
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
+      if (this.onScale && this.viewH) {
+        const d = this.camera.position.distanceTo(this.controls.target);
+        const px = this.viewH / (2 * d * Math.tan((this.camera.fov * Math.PI) / 360));
+        if (Math.abs(px - lastPx) > lastPx * 0.004) { lastPx = px; this.onScale(px); }
+      }
       requestAnimationFrame(loop);
     };
     loop();
@@ -82,6 +89,7 @@ export class Viewer {
     const w = this.container.clientWidth, h = this.container.clientHeight;
     if (!w || !h) return; // hidden (e.g. on the Draw page): keep the last good size
     this.renderer.setSize(w, h, false);
+    this.viewH = h;
     this.camera.aspect = w / Math.max(h, 1);
     this.camera.updateProjectionMatrix();
   }
