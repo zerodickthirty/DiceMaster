@@ -193,7 +193,7 @@ export class Viewer {
     const ctx = c.getContext('2d');
     // Shrink long names (e.g. "D20 Spindown #2") to fit the label.
     let px = 56;
-    do { ctx.font = `600 ${px}px system-ui, sans-serif`; px -= 2; } while (ctx.measureText(name || '').width > 496 && px > 20);
+    do { ctx.font = `600 ${px}px "Century Gothic", "URW Gothic", "Didact Gothic", sans-serif`; px -= 2; } while (ctx.measureText(name || '').width > 496 && px > 20);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#5b606b';
     ctx.fillText(name || '', 256, 48);
@@ -382,7 +382,7 @@ export class Viewer {
     const it = this.active;
     if (this.mode !== 'set' || !it || this.items.size < 2) return;
     const g = new THREE.RingGeometry(it.radius * 1.12, it.radius * 1.2, 64);
-    this.ring = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x2b6cff, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+    this.ring = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#c2410c'), transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
     this.ring.position.copy(it.group.position).add(new THREE.Vector3(0, 0, -it.radius * 1.02));
     this.scene.add(this.ring);
   }

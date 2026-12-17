@@ -214,13 +214,13 @@ export function createDrawPage(ctx) {
     g.fillStyle = hexA(s.ink, t.off ? 0.55 : 0.28); g.fill('evenodd');
     if (label) {
       const c = toPx(geo.frames[fi].c);
-      g.save(); g.fillStyle = 'rgba(0,0,0,.45)'; g.font = '600 11px system-ui, sans-serif'; g.textAlign = 'center';
+      g.save(); g.fillStyle = 'rgba(0,0,0,.45)'; g.font = '600 11px "Century Gothic", "URW Gothic", "Didact Gothic", sans-serif'; g.textAlign = 'center';
       g.fillText(label, c[0], c[1] + 4); g.restore();
     }
     if (t.off) {
       if (big) {
         const [cx, cy] = clipTo ? toPx(geo.frames[fi].c) : [g.canvas.width / dpr / 2, g.canvas.height / dpr - 14];
-        g.save(); g.fillStyle = 'rgba(0,0,0,.45)'; g.font = `600 ${clipTo ? 11 : 14}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillText('Blank', cx, cy + (clipTo ? 4 : 0)); g.restore();
+        g.save(); g.fillStyle = 'rgba(0,0,0,.45)'; g.font = `600 ${clipTo ? 11 : 14}px "Century Gothic", "URW Gothic", "Didact Gothic", sans-serif`; g.textAlign = 'center'; g.fillText('Blank', cx, cy + (clipTo ? 4 : 0)); g.restore();
       }
     }
     paintRelief(g, dpr, fi, P);
@@ -374,7 +374,7 @@ export function createDrawPage(ctx) {
     g.strokeStyle = away ? '#c0392b' : (getComputedStyle(document.body).getPropertyValue('--accent') || '#2a6df4');
     g.lineWidth = 2; g.setLineDash(away ? [4, 3] : []);
     g.beginPath(); pathOf(g, geo.faces[fi].flat, toPxOf(P)); g.stroke();
-    if (away) { const c = apply2(P, geo.frames[fi].c); g.fillStyle = '#c0392b'; g.font = '600 11px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText('faces away', c[0], c[1] + 18); }
+    if (away) { const c = apply2(P, geo.frames[fi].c); g.fillStyle = '#c0392b'; g.font = '600 11px "Century Gothic", "URW Gothic", "Didact Gothic", sans-serif'; g.textAlign = 'center'; g.fillText('faces away', c[0], c[1] + 18); }
     g.restore();
   }
 

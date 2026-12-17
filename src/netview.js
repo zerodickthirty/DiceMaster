@@ -86,7 +86,7 @@ export function createNetView(host, { onSelect, onLabelDrag } = {}) {
     const N = { a: k, b: 0, c: 0, d: -k, e: left + (w - left) / 2 - ((x0 + x1) / 2) * k, f: top + (h - top - bottom) / 2 + ((y0 + y1) / 2) * k };
     const P = (fi) => (N0.T[fi] ? compose(N, N0.T[fi]) : null);
     const path = (poly, M) => { poly.forEach((q, i) => { const [x, y] = ap(M, q); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); };
-    const accent = getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#2b6cff';
+    const accent = getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#c2410c';
     // Faces: the rounded rim a shade darker, the flat a little lighter.
     for (let fi = 0; fi < faces.length; fi++) {
       const M = P(fi), f = faces[fi];
