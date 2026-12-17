@@ -605,6 +605,7 @@ function refreshNet() {
   netView ||= createNetView($('#netView'), {
     onSelect: (fi) => selectFace(fi, { look: false }),
     onLabelDrag: (e) => viewer.onLabelDrag(e),
+    onZoom: () => updateScaleNote(),
   });
   // Leave room for the face editor where it floats over the left of the stage (not on phones, where it's a bottom sheet).
   const pop = $('#facePop'), stageBox = $('#netView').getBoundingClientRect();
@@ -636,6 +637,18 @@ function updateScaleNote() {
 viewer.onScale = (px) => { px3d = px; if (designView !== 'net') updateScaleNote(); };
 new MutationObserver(updateScaleNote).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 addEventListener('resize', () => setTimeout(updateScaleNote, 50));
+// Easter egg: clicking the scale note zooms the view to true size (1:1);
+// clicking again goes back to the zoom you had.
+const zoomBefore = { '3d': 0, net: 0 };
+$('#sheetNote').addEventListener('click', () => {
+  if (document.body.classList.contains('page-draw') || document.body.classList.contains('page-balance')) return;
+  const one = 1 / MM_PER_CSS_PX;
+  const now = designView === 'net' ? netView?.pxPerMm || 0 : px3d;
+  const atOne = Math.abs(now / one - 1) < 0.01;
+  const want = atOne ? zoomBefore[designView] : one;
+  if (!atOne) zoomBefore[designView] = designView === 'net' ? 0 : now; // the net goes back to fitting the window
+  if (designView === 'net') netView?.zoomTo(want); else if (want) viewer.zoomTo(want);
+});
 
 // Dragging numbers on the selected face: stored as an offset from the
 // automatic position (faceOverrides[face].nudge[k]); the build keeps it

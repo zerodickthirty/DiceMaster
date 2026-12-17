@@ -44,18 +44,20 @@ const shade = (hex, k) => {
   return `rgb(${ch((n >> 16) & 255)},${ch((n >> 8) & 255)},${ch(n & 255)})`;
 };
 
-export function createNetView(host, { onSelect, onLabelDrag } = {}) {
+export function createNetView(host, { onSelect, onLabelDrag, onZoom } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'net-canvas';
   canvas.style.touchAction = 'none';
   canvas.setAttribute('aria-label', 'Unfolded die: click a face to edit it');
   host.append(canvas);
   let state = null, net = null, netKey = '', view = null, drag = null;
+  let fixedK = 0, fixedFor = '', shapeKey = '', fitK = 0; // a chosen zoom (0: fit the window), kept while the die's shape is unchanged
 
   function layout() {
     const faces = state?.result?.faces;
     if (!faces?.length) return null;
     const key = faces.map((f) => (f.poly || []).flat().map((x) => x.toFixed(2)).join(',')).join('|') + faces.map((f) => f.origin.map((x) => x.toFixed(2))).join('|');
+    if (key !== shapeKey) { shapeKey = key; if (fixedFor !== key) fixedK = 0; }
     if (key !== netKey) {
       const r = canvas.getBoundingClientRect();
       const wAvail = r.width - Math.max(0, Math.min(r.width * 0.5, state.leftInset || 0));
@@ -82,7 +84,8 @@ export function createNetView(host, { onSelect, onLabelDrag } = {}) {
     const faces = result.faces;
     const { x0, y0, x1, y1 } = N0.bbox;
     const pad = 28, top = 52, bottom = 48;
-    const k = Math.min((w - left - 2 * pad) / (x1 - x0), (h - top - bottom) / (y1 - y0));
+    fitK = Math.min((w - left - 2 * pad) / (x1 - x0), (h - top - bottom) / (y1 - y0));
+    const k = fixedK || fitK;
     const N = { a: k, b: 0, c: 0, d: -k, e: left + (w - left) / 2 - ((x0 + x1) / 2) * k, f: top + (h - top - bottom) / 2 + ((y0 + y1) / 2) * k };
     const P = (fi) => (N0.T[fi] ? compose(N, N0.T[fi]) : null);
     const path = (poly, M) => { poly.forEach((q, i) => { const [x, y] = ap(M, q); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); };
@@ -197,6 +200,21 @@ export function createNetView(host, { onSelect, onLabelDrag } = {}) {
     resize() { netKey = ''; draw(); },
     /** CSS px per mm of the drawn net (0 before the first draw). */
     get pxPerMm() { return view?.k || 0; },
+    /** Glide to `px` CSS pixels per mm (0: back to fitting the window). */
+    zoomTo(px, ms = 450) {
+      fixedFor = shapeKey;
+      const back = !(px > 0); // back to fitting the window
+      const to = back ? fitK : px, from = view?.k || to;
+      if (!to) { fixedK = 0; draw(); onZoom?.(); return; }
+      const t0 = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - t0) / ms), e = 1 - (1 - t) ** 3;
+        fixedK = t < 1 ? from * (to / from) ** e : back ? 0 : to;
+        draw(); onZoom?.();
+        if (t < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    },
     /** Where a point on a face (face coordinates, mm) is on screen, or null. */
     toScreen(face, q) { const M = view?.P(face); if (!M) return null; const r = canvas.getBoundingClientRect(); const [x, y] = ap(M, q); return [r.left + x, r.top + y]; },
   };

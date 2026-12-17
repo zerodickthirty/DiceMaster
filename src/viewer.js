@@ -94,6 +94,23 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Glide the camera in or out until 1 mm at the orbit center spans `px` CSS pixels. */
+  zoomTo(px, ms = 450) {
+    if (!(px > 0) || !this.viewH) return;
+    const want = this.viewH / (2 * px * Math.tan((this.camera.fov * Math.PI) / 360));
+    const target = this.controls.target;
+    const dir = this.camera.position.clone().sub(target);
+    const from = dir.length();
+    dir.normalize();
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / ms), e = 1 - (1 - t) ** 3;
+      this.camera.position.copy(target).addScaledVector(dir, from * (want / from) ** e);
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
   get active() { return this.items.get(this.activeId); }
 
   // ---------------------------------------------------------------- colors --
